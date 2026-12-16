@@ -1,0 +1,93 @@
+"""Install Minecraft, Java and the modloader, then start the game."""
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from minecraft_launcher_lib import command, install, runtime
+from minecraft_launcher_lib.mod_loader._neoforge import Neoforge
+
+from .common import (LAUNCHER_VERSION, MINECRAFT_VERSION, NEOFORGE_VERSION, LauncherError,
+                     check_neoforge)
+
+
+def _callbacks(status, progress) -> dict:
+    total = {"max": 0}
+    return {
+        "setStatus": status,
+        "setMax": lambda value: total.update(max=value),
+        "setProgress": lambda value: progress(value, total["max"]) if total["max"] else None,
+    }
+
+
+def _java_for(version_id: str, game_dir: Path) -> str:
+    """The Java that Mojang ships for this version, so friends need not install any."""
+    info = runtime.get_version_runtime_information(version_id, str(game_dir))
+    name = info["name"] if info else "jre-legacy"
+    path = runtime.get_executable_path(name, str(game_dir))
+    if path is None:
+        runtime.install_jvm_runtime(name, str(game_dir))
+        path = runtime.get_executable_path(name, str(game_dir))
+    if path is None:
+        raise LauncherError("Could not install Java for this Minecraft version.")
+    return path
+
+
+def ensure_installed(pack: dict, game_dir: Path, status, progress) -> str:
+    """Install or repair Minecraft + NeoForge. Returns the version id to launch.
+
+    Minecraft, its libraries, assets and Java come from Mojang's (Microsoft's) own servers,
+    NeoForge from the official NeoForged repository.
+    """
+    build = check_neoforge(pack.get("neoforge", NEOFORGE_VERSION))
+    callback = _callbacks(status, progress)
+    directory = str(game_dir)
+
+    status(f"Checking Minecraft {MINECRAFT_VERSION}...")
+    install.install_minecraft_version(MINECRAFT_VERSION, directory, callback=callback)
+    java = _java_for(MINECRAFT_VERSION, game_dir)
+
+    # Used directly: the generic wrapper in library 8.0 assumes Minecraft versions start with "1."
+    neoforge = Neoforge()
+    version_id = neoforge.get_installed_version(MINECRAFT_VERSION, build)
+
+    # Written only after a successful install, so a half-finished one is redone
+    marker = game_dir / "versions" / version_id / ".installed"
+    if not marker.exists():
+        status(f"Installing NeoForge {build} (this can take a few minutes)...")
+        try:
+            neoforge.install(MINECRAFT_VERSION, directory, callback, java, build)
+        except subprocess.CalledProcessError as exc:
+            log_path = game_dir / "neoforge-install.log"
+            log_path.write_bytes((exc.stdout or b"") + (exc.stderr or b""))
+            raise LauncherError(f"The NeoForge installer failed. See the log:\n{log_path}") from exc
+
+    install.install_minecraft_version(version_id, directory, callback=callback)
+    marker.touch()
+    return version_id
+
+
+def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: dict, pack: dict):
+    options = {
+        "username": session["name"],
+        "uuid": session["uuid"],
+        "token": session["token"],
+        "launcherName": config["launcher_name"],
+        "launcherVersion": LAUNCHER_VERSION,
+        "gameDirectory": str(game_dir),
+        "executablePath": _java_for(version_id, game_dir),
+        "jvmArguments": [f"-Xmx{ram_mb}M", "-Xms1024M"] + pack.get("jvm_args", []),
+    }
+    args = command.get_minecraft_command(version_id, str(game_dir), options)
+    log_path = game_dir / "launcher-game.log"
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    with open(log_path, "wb") as log:
+        process = subprocess.Popen(args, cwd=game_dir, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+    # Catch immediate crashes (bad mod, too much RAM...)
+    for _ in range(20):
+        if process.poll() is not None:
+            break
+        time.sleep(0.5)
+    if process.poll() not in (None, 0):
+        raise LauncherError(f"Minecraft closed with an error. See the log:\n{log_path}")
+    return process

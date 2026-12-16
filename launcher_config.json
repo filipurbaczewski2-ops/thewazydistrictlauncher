@@ -1,0 +1,7 @@
+{
+  "launcher_name": "The Wazy District Launcher",
+  "folder_name": "FriendsLauncher",
+  "client_id": "PUT-YOUR-AZURE-CLIENT-ID-HERE",
+  "redirect_port": 53682,
+  "manifest_url": "https://github.com/YOUR-NAME/YOUR-REPO/releases/latest/download/manifest.json"
+}
