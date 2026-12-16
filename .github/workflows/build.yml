@@ -1,0 +1,25 @@
+name: Build Launcher.exe
+on:
+  workflow_dispatch:
+  push:
+    paths: ["**.py", "launcher_config.json", "requirements.txt", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover -s tests
+      - run: pyinstaller --noconfirm --onefile --noconsole --collect-data minecraft_launcher_lib --name Launcher --add-data "launcher_config.json;." launcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Launcher
+          path: dist/Launcher.exe
+          if-no-files-found: error
