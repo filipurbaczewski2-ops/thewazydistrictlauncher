@@ -36,7 +36,7 @@ The result is `dist\Launcher.exe`.
 client ID). Friends need only the .exe.
 
 Before Microsoft approves the app, or before a modpack is published, the launcher still opens and
-**INSTALL GAME** downloads Minecraft and NeoForge. Playing needs a successful sign-in.
+**ZAINSTALUJ** downloads Minecraft and NeoForge. Playing needs a successful sign-in.
 
 ## 4. Publish the modpack
 
@@ -55,7 +55,7 @@ A ready-made zip works too: `--pack mods.zip`.
 * **NeoForge build:** publish with a different `--neoforge 26.3.0.N`. Without the flag it is 26.3.0.119.
   Moving to another Minecraft version means editing `core/common.py` and rebuilding.
 * **Mods/configs:** new `--version` and tag (`v1.1`), run `make_release.py`, publish the release.
-  Friends get it the next time they press PLAY.
+  Friends get it the next time they press GRAJ.
 * **Launcher:** raise `LAUNCHER_VERSION` in `core/common.py`, run `build.bat`, publish with `--exe`.
   Include `--exe` in every release so the manifest keeps offering the newest launcher.
 

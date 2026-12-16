@@ -14,7 +14,7 @@ from .common import (LAUNCHER_VERSION, MINECRAFT_VERSION, NEOFORGE_VERSION, Laun
 def _callbacks(status, progress) -> dict:
     total = {"max": 0}
     return {
-        "setStatus": status,
+        "setStatus": lambda text: None,  # the library's messages are English; ours stay
         "setMax": lambda value: total.update(max=value),
         "setProgress": lambda value: progress(value, total["max"]) if total["max"] else None,
     }
@@ -29,7 +29,7 @@ def _java_for(version_id: str, game_dir: Path) -> str:
         runtime.install_jvm_runtime(name, str(game_dir))
         path = runtime.get_executable_path(name, str(game_dir))
     if path is None:
-        raise LauncherError("Could not install Java for this Minecraft version.")
+        raise LauncherError("Nie udało się zainstalować Javy dla tej wersji Minecrafta.")
     return path
 
 
@@ -43,7 +43,7 @@ def ensure_installed(pack: dict, game_dir: Path, status, progress) -> str:
     callback = _callbacks(status, progress)
     directory = str(game_dir)
 
-    status(f"Checking Minecraft {MINECRAFT_VERSION}...")
+    status(f"Sprawdzanie plików Minecrafta {MINECRAFT_VERSION}...")
     install.install_minecraft_version(MINECRAFT_VERSION, directory, callback=callback)
     java = _java_for(MINECRAFT_VERSION, game_dir)
 
@@ -54,13 +54,13 @@ def ensure_installed(pack: dict, game_dir: Path, status, progress) -> str:
     # Written only after a successful install, so a half-finished one is redone
     marker = game_dir / "versions" / version_id / ".installed"
     if not marker.exists():
-        status(f"Installing NeoForge {build} (this can take a few minutes)...")
+        status(f"Instalowanie NeoForge {build} (to może potrwać kilka minut)...")
         try:
             neoforge.install(MINECRAFT_VERSION, directory, callback, java, build)
         except subprocess.CalledProcessError as exc:
             log_path = game_dir / "neoforge-install.log"
             log_path.write_bytes((exc.stdout or b"") + (exc.stderr or b""))
-            raise LauncherError(f"The NeoForge installer failed. See the log:\n{log_path}") from exc
+            raise LauncherError(f"Instalator NeoForge zakończył się błędem. Szczegóły w logu:\n{log_path}") from exc
 
     install.install_minecraft_version(version_id, directory, callback=callback)
     marker.touch()
@@ -89,5 +89,5 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
             break
         time.sleep(0.5)
     if process.poll() not in (None, 0):
-        raise LauncherError(f"Minecraft closed with an error. See the log:\n{log_path}")
+        raise LauncherError(f"Minecraft zamknął się z błędem. Szczegóły w logu:\n{log_path}")
     return process

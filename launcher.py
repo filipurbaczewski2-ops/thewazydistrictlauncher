@@ -1,238 +1,209 @@
-"""Window and worker thread. Run: python launcher.py"""
+"""Okno launchera (interfejs w ui/index.html). Uruchomienie: python launcher.py"""
+import json
 import logging
-import queue
+import sys
 import threading
-import tkinter as tk
+import time
 import webbrowser
-from tkinter import messagebox, ttk
 
 import requests
 
 from core import game, modpack, updater
 from core.auth import Auth
-from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, LauncherError, data_dir, fetch_manifest,
-                         load_config, read_json, write_json)
-
-BG, CARD, FG, MUTED, GREEN = "#14171c", "#1e232b", "#f2f4f7", "#8b95a5", "#3ba55d"
+from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, LauncherError, data_dir,
+                         fetch_manifest, load_config, read_json, resource_dir, write_json)
 
 
-class App(tk.Tk):
+class Api:
+    """Methods without a leading underscore can be called from the interface."""
+
     def __init__(self):
-        super().__init__()
-        self.config_data = load_config()
-        self.home = data_dir(self.config_data["folder_name"])
-        self.game_dir = self.home / "game"
-        self.game_dir.mkdir(exist_ok=True)
-        logging.basicConfig(filename=self.home / "launcher.log", level=logging.INFO,
-                            format="%(asctime)s %(levelname)s %(message)s")
-        self.settings_path = self.home / "settings.json"
-        self.settings = read_json(self.settings_path, {"ram_mb": 4096})
-        self.auth = Auth(self.config_data["client_id"], self.config_data["redirect_port"],
-                         self.home / "account.dat")
-        self.session = None
-        self.busy = False
-        self.events = queue.Queue()
-        self._build()
-        updater.cleanup()
-        self.after(100, self._poll)
-        self.run_task(self._startup)
+        self._config = load_config()
+        self._home = data_dir(self._config["folder_name"])
+        self._game_dir = self._home / "game"
+        self._game_dir.mkdir(exist_ok=True)
+        logging.basicConfig(filename=self._home / "launcher.log", level=logging.INFO,
+                            format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+        self._settings_path = self._home / "settings.json"
+        self._settings = read_json(self._settings_path, {"ram_mb": 6144})
+        self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
+                          self._home / "account.dat")
+        self._session = None
+        self._window = None
+        self._lock = threading.Lock()
+        self._busy = False
+        self._started = False
+        self._last_progress = 0.0
 
-    # ---------- interface ----------
-    def _build(self):
-        name = self.config_data["launcher_name"]
-        self.title(name)
-        self.geometry("520x430")
-        self.resizable(False, False)
-        self.configure(bg=BG)
-        style = ttk.Style(self)
-        style.theme_use("clam")
-        style.configure("TProgressbar", troughcolor=CARD, background=GREEN, borderwidth=0)
+    # ---------- messages to the interface ----------
+    def _js(self, function: str, value) -> None:
+        # json.dumps keeps remote text (pack name etc.) as data, never as code
+        if self._window:
+            self._window.evaluate_js(f"window.ui && window.ui.{function}({json.dumps(value)})")
 
-        def label(parent, text="", size=10, color=FG, bold=False, bg=BG):
-            return tk.Label(parent, text=text, bg=bg, fg=color,
-                            font=("Segoe UI", size, "bold" if bold else "normal"))
+    def _update(self, **state) -> None:
+        self._js("update", state)
 
-        def button(parent, text, command, bg=CARD, size=10):
-            return tk.Button(parent, text=text, command=command, bg=bg, fg=FG, relief="flat",
-                             activebackground=bg, activeforeground=FG, cursor="hand2",
-                             disabledforeground=MUTED, font=("Segoe UI", size, "bold"), padx=14, pady=6)
+    def _status(self, text: str) -> None:
+        self._update(status=text, progress=None)
 
-        label(self, name, 22, bold=True).pack(pady=(24, 0))
-        self.pack_label = label(self, "Checking for updates...", color=MUTED)
-        self.pack_label.pack()
+    def _progress(self, done, total) -> None:
+        now = time.monotonic()
+        if total and (now - self._last_progress > 0.08 or done >= total):
+            self._last_progress = now
+            self._update(progress=min(done / total, 1))
 
-        card = tk.Frame(self, bg=CARD, padx=16, pady=12)
-        card.pack(fill="x", padx=32, pady=18)
-        self.account_label = label(card, "Not signed in", 11, bg=CARD)
-        self.account_label.pack(side="left")
-        self.account_button = button(card, "Sign in", self.on_account, bg="#2b323d")
-        self.account_button.pack(side="right")
+    def _account(self) -> None:
+        self._update(account=self._session["name"] if self._session else None)
 
-        row = tk.Frame(self, bg=BG)
-        row.pack(fill="x", padx=32)
-        label(row, "Memory (GB)", color=MUTED).pack(side="left")
-        self.ram = tk.Scale(row, from_=2, to=16, orient="horizontal", bg=BG, fg=FG, troughcolor=CARD,
-                            highlightthickness=0, borderwidth=0, length=300)
-        self.ram.set(self.settings["ram_mb"] // 1024)
-        self.ram.pack(side="right")
-
-        self.play_button = button(self, "PLAY", self.on_play, bg=GREEN, size=15)
-        self.play_button.pack(fill="x", padx=32, pady=(20, 10))
-        self.bar = ttk.Progressbar(self, maximum=100)
-        self.bar.pack(fill="x", padx=32)
-        self.status_label = label(self, "", color=MUTED)
-        self.status_label.config(wraplength=450)
-        self.status_label.pack(pady=6)
-
-        foot = tk.Frame(self, bg=BG)
-        foot.pack(side="bottom", fill="x", padx=32, pady=10)
-        label(foot, f"v{LAUNCHER_VERSION}", 8, MUTED).pack(side="left")
-        for text, command in (("Repair", self.on_repair), ("Open game folder", self.on_folder)):
-            link = label(foot, text, 9, MUTED)
-            link.config(cursor="hand2")
-            link.bind("<Button-1>", lambda _e, c=command: c())
-            link.pack(side="right", padx=(12, 0))
-
-    def _refresh_controls(self):
-        self.play_button.config(state="disabled" if self.busy else "normal",
-                                text="PLAY" if self.session else "INSTALL GAME")
-        self.account_button.config(state="disabled" if self.busy else "normal",
-                                   text="Sign out" if self.session else "Sign in")
-        self.account_label.config(text=self.session["name"] if self.session else "Not signed in")
-
-    # ---------- threading: workers only talk to the UI through the queue ----------
-    def ui(self, func, *args):
-        self.events.put((func, args))
-
-    def status(self, text):
-        self.ui(self.status_label.config, {"text": text})
-
-    def progress(self, done, total):
-        self.ui(self.bar.config, {"value": done * 100 / total})
-
-    def _poll(self):
-        while not self.events.empty():
-            func, args = self.events.get()
-            func(*args)
-        self.after(100, self._poll)
-
-    def run_task(self, task):
-        if self.busy:
-            return
-        self.busy = True
-        self._refresh_controls()
+    def _run(self, task) -> None:
+        with self._lock:
+            if self._busy:
+                return
+            self._busy = True
+        self._update(busy=True)
 
         def worker():
             try:
                 task()
             except LauncherError as exc:
                 logging.warning("%s", exc)
-                self.ui(self._fail, str(exc))
+                self._fail(str(exc))
             except requests.RequestException:
                 logging.exception("network")
-                self.ui(self._fail, "Network problem. Check your connection and try again.")
+                self._fail("Problem z siecią. Sprawdź połączenie i spróbuj ponownie.")
             except Exception as exc:
                 logging.exception("unexpected")
-                self.ui(self._fail, f"Unexpected error: {exc!r}\nDetails: {self.home / 'launcher.log'}")
+                self._fail(f"Nieoczekiwany błąd: {exc!r}\nSzczegóły: {self._home / 'launcher.log'}")
             finally:
-                self.ui(self._done)
+                with self._lock:
+                    self._busy = False
+                self._account()
+                self._update(busy=False, progress=None)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _fail(self, message):
-        self.status_label.config(text="")
-        messagebox.showerror(self.config_data["launcher_name"], message)
+    def _fail(self, message: str) -> None:
+        self._update(status="")
+        self._js("error", message)
 
-    def _done(self):
-        self.busy = False
-        self.bar.config(value=0)
-        self._refresh_controls()
+    # ---------- called by the interface ----------
+    def ready(self):
+        self._update(title=self._config["launcher_name"], version=LAUNCHER_VERSION,
+                     ram=self._settings["ram_mb"] // 1024)
+        if not self._started:
+            self._started = True
+            self._run(self._startup)
+
+    def login(self):
+        self._run(self._login)
+
+    def logout(self):
+        with self._lock:
+            if self._busy:
+                return
+        self._auth.logout()
+        self._session = None
+        self._account()
+        self._status("Wylogowano.")
+
+    def play(self, ram_gb):
+        if not self._session:
+            self._run(lambda: self._play(0, start=False))
+            return
+        ram_mb = max(2, min(16, int(ram_gb))) * 1024
+        self._settings["ram_mb"] = ram_mb
+        write_json(self._settings_path, self._settings)
+        self._run(lambda: self._play(ram_mb))
+
+    def repair(self):
+        self._run(lambda: self._play(0, force=True, start=False))
+
+    def open_folder(self):
+        webbrowser.open(self._game_dir.as_uri())
 
     # ---------- tasks ----------
     def _manifest(self) -> dict | None:
         """Online manifest, else the last good one, else None (no modpack yet)."""
-        cache = self.home / "manifest.json"
+        cache = self._home / "manifest.json"
         try:
-            manifest = fetch_manifest(self.config_data["manifest_url"])
+            manifest = fetch_manifest(self._config["manifest_url"])
             write_json(cache, manifest)
         except (requests.RequestException, ValueError, LauncherError) as exc:
             logging.warning("cannot load manifest: %s", exc)
             manifest = read_json(cache, {}) or None
         if manifest:
             pack = manifest["pack"]
-            title = f"{pack.get('name', 'Modpack')} {pack['version']}  ·  NeoForge {MINECRAFT_VERSION}"
+            title = f"{pack.get('name', 'Paczka modów')} {pack['version']}"
         else:
-            title = f"Modpack not available  ·  NeoForge {MINECRAFT_VERSION}"
-        self.ui(self.pack_label.config, {"text": title})
+            title = "Paczka modów niedostępna"
+        self._update(pack=f"{title}  ·  NeoForge {MINECRAFT_VERSION}")
         return manifest
 
     def _startup(self):
         """Nothing here may block the player from reaching the launcher."""
+        self._status("Sprawdzanie aktualizacji...")
         try:
             manifest = self._manifest()
-            if manifest and updater.update_and_restart(manifest, self.progress):
-                self.ui(self.quit)
+            if manifest and updater.update_and_restart(manifest, self._progress):
+                self._window.destroy()
                 return
         except Exception:
             logging.exception("startup update check")
-            self.ui(self.pack_label.config, {"text": "Could not check for updates"})
-        self.status("Signing in...")
+            self._update(pack="Nie udało się sprawdzić aktualizacji")
+        self._status("Logowanie...")
         try:
-            self.session = self.auth.refresh()
+            self._session = self._auth.refresh()
         except Exception:
             logging.exception("automatic sign-in")
-        self.status("Ready" if self.session else "Not signed in. You can install now and sign in to play.")
+        self._status("Gotowe do gry" if self._session
+                     else "Nie zalogowano. Możesz zainstalować grę teraz i zalogować się, żeby grać.")
 
     def _login(self):
-        self.status("Finish signing in in your web browser...")
-        self.session = self.auth.login()
-        self.status("Ready")
+        self._status("Dokończ logowanie w przeglądarce...")
+        self._session = self._auth.login()
+        self._status("Gotowe do gry")
 
     def _play(self, ram_mb, force=False, start=True):
         manifest = self._manifest()
         pack = manifest["pack"] if manifest else {}
         if start:
             # Minecraft tokens expire, so get a fresh one for every start
-            self.session = self.auth.refresh()
-            if not self.session:
-                raise LauncherError("Your sign-in expired. Please sign in again.")
-        version_id = game.ensure_installed(pack, self.game_dir, self.status, self.progress)
+            self._session = self._auth.refresh()
+            if not self._session:
+                raise LauncherError("Sesja wygasła. Zaloguj się ponownie.")
+        version_id = game.ensure_installed(pack, self._game_dir, self._status, self._progress)
         if manifest:
-            modpack.sync(pack, self.game_dir, self.status, self.progress, force=force)
+            modpack.sync(pack, self._game_dir, self._status, self._progress, force=force)
         if not start:
-            done = "Game and modpack are installed." if manifest else "Game installed, without a modpack."
-            self.status(done if self.session else f"{done} Sign in to play.")
+            done = ("Gra i paczka modów są zainstalowane." if manifest
+                    else "Gra zainstalowana, bez paczki modów.")
+            self._status(done if self._session else f"{done} Zaloguj się, żeby grać.")
             return
-        self.status("Starting Minecraft...")
-        game.launch(version_id, self.game_dir, self.session, ram_mb, self.config_data, pack)
-        self.status("Minecraft is running")
-        self.ui(self.iconify)
+        self._status("Uruchamianie Minecrafta...")
+        game.launch(version_id, self._game_dir, self._session, ram_mb, self._config, pack)
+        self._status("Minecraft działa. Miłej gry!")
+        self._window.minimize()
 
-    # ---------- clicks ----------
-    def on_account(self):
-        if self.session:
-            self.auth.logout()
-            self.session = None
-            self._refresh_controls()
-        else:
-            self.run_task(self._login)
 
-    def on_play(self):
-        if not self.session:
-            self.run_task(lambda: self._play(0, start=False))
-            return
-        ram_mb = self.ram.get() * 1024
-        self.settings["ram_mb"] = ram_mb
-        write_json(self.settings_path, self.settings)
-        self.run_task(lambda: self._play(ram_mb))
+def main():
+    import webview
 
-    def on_repair(self):
-        if messagebox.askyesno("Repair", "Reinstall the modpack? Pack configs are reset to default."):
-            self.run_task(lambda: self._play(0, force=True, start=False))
-
-    def on_folder(self):
-        webbrowser.open(self.game_dir.as_uri())
+    updater.cleanup()
+    api = Api()
+    api._window = webview.create_window(
+        api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
+        width=1040, height=680, min_size=(920, 620), background_color="#0d0720")
+    try:
+        webview.start(gui="edgechromium" if sys.platform == "win32" else None)
+    except Exception:
+        logging.exception("window")
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, "Nie udało się otworzyć okna. Zainstaluj Microsoft Edge WebView2 Runtime "
+                "i uruchom launcher ponownie.", api._config["launcher_name"], 0x10)
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    main()

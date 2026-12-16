@@ -13,11 +13,11 @@ from minecraft_launcher_lib import microsoft_account as ms
 from .common import LauncherError
 
 XSTS_ERRORS = {
-    2148916233: "This Microsoft account has no Xbox profile. Sign in once at xbox.com, then try again.",
-    2148916235: "Xbox Live is not available in this account's country.",
-    2148916236: "This account needs adult verification on xbox.com.",
-    2148916237: "This account needs adult verification on xbox.com.",
-    2148916238: "This is a child account. A parent must add it to a Microsoft Family first.",
+    2148916233: "To konto Microsoft nie ma profilu Xbox. Zaloguj się raz na xbox.com i spróbuj ponownie.",
+    2148916235: "Xbox Live nie jest dostępny w kraju tego konta.",
+    2148916236: "To konto wymaga weryfikacji pełnoletności na xbox.com.",
+    2148916237: "To konto wymaga weryfikacji pełnoletności na xbox.com.",
+    2148916238: "To konto dziecka. Rodzic musi najpierw dodać je do rodziny Microsoft.",
 }
 
 
@@ -74,10 +74,10 @@ def _wait_for_code(port: int, state: str, url: str, timeout: int = 300) -> str:
                 return
             if "code" in query:
                 result["code"] = query["code"][0]
-                text = "Signed in. You can close this tab and return to the launcher."
+                text = "Zalogowano. Możesz zamknąć tę kartę i wrócić do launchera."
             else:
                 result["error"] = query.get("error", ["unknown"])[0]
-                text = "Sign-in was cancelled or failed. Return to the launcher."
+                text = "Logowanie przerwane lub nieudane. Wróć do launchera."
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.end_headers()
@@ -89,7 +89,7 @@ def _wait_for_code(port: int, state: str, url: str, timeout: int = 300) -> str:
     try:
         server = HTTPServer(("127.0.0.1", port), Handler)
     except OSError as exc:
-        raise LauncherError(f"Port {port} is busy. Close other copies of the launcher.") from exc
+        raise LauncherError(f"Port {port} jest zajęty. Zamknij inne kopie launchera.") from exc
     with server:
         server.timeout = 1
         webbrowser.open(url)
@@ -97,7 +97,7 @@ def _wait_for_code(port: int, state: str, url: str, timeout: int = 300) -> str:
         while not result and time.monotonic() < deadline:
             server.handle_request()
     if "code" not in result:
-        raise LauncherError("Sign-in was not completed.")
+        raise LauncherError("Logowanie nie zostało dokończone.")
     return result["code"]
 
 
@@ -107,16 +107,16 @@ def _minecraft_session(token: dict) -> dict:
     xsts = ms.authenticate_with_xsts(xbl["Token"])
     if "Token" not in xsts:
         code = xsts.get("XErr")
-        raise LauncherError(XSTS_ERRORS.get(code, f"Xbox sign-in failed (code {code})."))
+        raise LauncherError(XSTS_ERRORS.get(code, f"Logowanie do Xbox nie powiodło się (kod {code})."))
     account = ms.authenticate_with_minecraft(xbl["DisplayClaims"]["xui"][0]["uhs"], xsts["Token"])
     if "access_token" not in account:
         raise LauncherError(
-            "Minecraft services rejected this launcher. The Azure app is probably not approved yet "
-            "(https://aka.ms/mce-reviewappid)."
+            "Usługi Minecraft odrzuciły ten launcher. Aplikacja Azure prawdopodobnie nie została jeszcze "
+            "zatwierdzona (https://aka.ms/mce-reviewappid)."
         )
     profile = ms.get_profile(account["access_token"])
     if "id" not in profile:
-        raise LauncherError("This account does not own Minecraft: Java Edition (or has no username yet).")
+        raise LauncherError("To konto nie ma Minecraft: Java Edition (albo nie ma jeszcze nazwy gracza).")
     return {"name": profile["name"], "uuid": profile["id"], "token": account["access_token"]}
 
 
@@ -134,12 +134,12 @@ class Auth:
 
     def login(self) -> dict:
         if self.client_id.startswith("PUT-"):
-            raise LauncherError("No Azure client ID is set in launcher_config.json.")
+            raise LauncherError("Nie ustawiono Client ID w launcher_config.json.")
         url, state, verifier = ms.get_secure_login_data(self.client_id, self.redirect_uri)
         code = _wait_for_code(self.port, state, url + "&prompt=select_account")
         token = ms.get_authorization_token(self.client_id, None, self.redirect_uri, code, verifier)
         if "access_token" not in token:
-            raise LauncherError(f"Microsoft sign-in failed: {token.get('error', 'unknown error')}")
+            raise LauncherError(f"Logowanie Microsoft nie powiodło się: {token.get('error', 'nieznany błąd')}")
         return self._finish(token)
 
     def refresh(self) -> dict | None:
@@ -152,7 +152,7 @@ class Auth:
             if token.get("error") == "invalid_grant":
                 self.logout()
                 return None
-            raise LauncherError(f"Microsoft sign-in failed: {token.get('error', 'unknown error')}")
+            raise LauncherError(f"Logowanie Microsoft nie powiodło się: {token.get('error', 'nieznany błąd')}")
         return self._finish(token)
 
     def logout(self) -> None:

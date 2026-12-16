@@ -8,7 +8,7 @@ from pathlib import Path
 
 import requests
 
-LAUNCHER_VERSION = "1.0.0"
+LAUNCHER_VERSION = "1.1.0"
 
 # This launcher installs exactly this: Minecraft 26.3 with NeoForge. Nothing online can change that.
 MINECRAFT_VERSION = "26.3"
@@ -64,7 +64,7 @@ def sha256_file(path: Path) -> str:
 
 def require_https(url: str) -> str:
     if not url.lower().startswith("https://"):
-        raise LauncherError(f"Refusing a non-HTTPS address: {url}")
+        raise LauncherError(f"Odrzucono adres bez HTTPS: {url}")
     return url
 
 
@@ -85,7 +85,7 @@ def download(url: str, dest: Path, sha256: str, progress=None) -> None:
                     if progress and total:
                         progress(done, total)
         if sha256_file(part) != sha256.lower():
-            raise LauncherError("A downloaded file is damaged or does not match the manifest. Try again.")
+            raise LauncherError("Pobrany plik jest uszkodzony lub nie zgadza się z manifestem. Spróbuj ponownie.")
         os.replace(part, dest)
     finally:
         part.unlink(missing_ok=True)
@@ -93,7 +93,7 @@ def download(url: str, dest: Path, sha256: str, progress=None) -> None:
 
 def check_neoforge(version: str) -> str:
     if not re.fullmatch(re.escape(MINECRAFT_VERSION) + r"\.0\.\d+(-beta)?", version):
-        raise LauncherError(f"'{version}' is not a NeoForge build for Minecraft {MINECRAFT_VERSION}.")
+        raise LauncherError(f"'{version}' to nie jest wersja NeoForge dla Minecrafta {MINECRAFT_VERSION}.")
     return version
 
 
@@ -108,5 +108,5 @@ def fetch_manifest(url: str) -> dict:
             pack[key]
         check_neoforge(pack.get("neoforge", NEOFORGE_VERSION))
     except (KeyError, TypeError, AttributeError) as exc:
-        raise LauncherError(f"manifest.json is missing or has a bad field: {exc}") from exc
+        raise LauncherError(f"W manifest.json brakuje pola lub jest błędne: {exc}") from exc
     return manifest

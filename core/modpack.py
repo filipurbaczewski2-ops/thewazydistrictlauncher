@@ -30,14 +30,14 @@ def _entries(archive: zipfile.ZipFile) -> dict:
         name = name[strip:]
         path = PurePosixPath(name)
         if path.is_absolute() or ".." in path.parts or ":" in name:
-            raise LauncherError(f"The modpack zip contains an unsafe path: {name}")
+            raise LauncherError(f"Paczka modów zawiera niebezpieczną ścieżkę: {name}")
         if stat.S_ISLNK(info.external_attr >> 16):
-            raise LauncherError(f"The modpack zip contains a link: {name}")
+            raise LauncherError(f"Paczka modów zawiera dowiązanie: {name}")
         allowed = (len(path.parts) > 1 and path.parts[0] in ALLOWED_DIRS) or name in ALLOWED_FILES
         if allowed:
             result[path.as_posix()] = info
     if not result:
-        raise LauncherError("The modpack zip has no mods/ or config/ folder at its top level.")
+        raise LauncherError("W paczce modów brakuje folderu mods/ lub config/ na najwyższym poziomie.")
     return result
 
 
@@ -75,10 +75,10 @@ def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, fo
         return
 
     zip_path = game_dir / "modpack.zip"
-    status("Downloading modpack...")
+    status("Pobieranie paczki modów...")
     download(pack["url"], zip_path, pack["sha256"], progress)
 
-    status("Installing mods and configs...")
+    status("Instalowanie modów i konfiguracji...")
     keep = set(DEFAULT_KEEP) | set(pack.get("keep", []))
     old_files = state.get("files", {})
     new_files = {}
@@ -94,7 +94,7 @@ def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, fo
         for name, info in entries.items():
             target = game_dir / name
             if not target.resolve().is_relative_to(root):
-                raise LauncherError(f"Unsafe path in modpack: {name}")
+                raise LauncherError(f"Niebezpieczna ścieżka w paczce modów: {name}")
             if name in keep and target.exists():
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)

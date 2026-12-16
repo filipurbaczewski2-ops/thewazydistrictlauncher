@@ -124,7 +124,7 @@ class OtherTests(unittest.TestCase):
             self.assertEqual(auth.load_token(path), "secret")
         with mock.patch.object(auth.ms, "authenticate_with_xbl", lambda t: {"Token": "a"}), \
              mock.patch.object(auth.ms, "authenticate_with_xsts", lambda t: {"XErr": 2148916233}):
-            with self.assertRaisesRegex(LauncherError, "no Xbox profile"):
+            with self.assertRaisesRegex(LauncherError, "nie ma profilu Xbox"):
                 auth._minecraft_session({"access_token": "x"})
 
 
