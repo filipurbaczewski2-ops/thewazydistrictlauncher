@@ -9,6 +9,8 @@ PyInstaller.__main__.run([
     "launcher.py", "--noconfirm", "--onefile", "--noconsole", "--name", "Launcher",
     "--icon", "assets/icon.ico",
     "--collect-data", "minecraft_launcher_lib",
+    "--hidden-import", "pypresence",
+    "--collect-submodules", "pypresence",
     "--add-data", f"launcher_config.json{os.pathsep}.",
     "--add-data", f"ui{os.pathsep}ui",
 ])

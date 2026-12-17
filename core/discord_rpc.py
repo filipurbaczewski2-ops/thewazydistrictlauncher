@@ -22,19 +22,34 @@ class DiscordRPC:
         self._started = time.time()
 
     def connect(self) -> None:
-        if not self.client_id or self.client_id.startswith("PUT"):
+        cid = (self.client_id or "").strip()
+        if not cid or cid.startswith("PUT") or not cid.isdigit():
+            log.info("Discord RPC skipped: set discord_client_id in launcher_config.json (numeric Application ID)")
             return
         try:
             from pypresence import Presence
-            self._rpc = Presence(self.client_id)
-            self._rpc.connect()
-            self._connected = True
-            self.set_launcher()
-            log.info("Discord RPC connected")
-        except Exception as exc:
-            self._connected = False
-            self._rpc = None
-            log.info("Discord RPC unavailable: %s", exc)
+        except ImportError:
+            log.warning("Discord RPC skipped: pypresence not installed in this build")
+            return
+        # Try default IPC + a few alternate pipes (PTB/Canary/multi-instance)
+        last_err = None
+        for pipe in (None, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
+            try:
+                self._rpc = Presence(cid, pipe=pipe) if pipe is not None else Presence(cid)
+                self._rpc.connect()
+                self._connected = True
+                self.set_launcher()
+                log.info("Discord RPC connected (app %s, pipe=%s)", cid, pipe)
+                return
+            except Exception as exc:
+                last_err = exc
+                self._rpc = None
+                self._connected = False
+        log.warning(
+            "Discord RPC unavailable: %s — open the Discord desktop app (not only the browser), "
+            "wait until it fully starts, then restart the launcher.",
+            last_err,
+        )
 
     def _update(self, **kwargs) -> None:
         if not self._connected or not self._rpc:
