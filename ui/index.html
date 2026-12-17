@@ -156,6 +156,7 @@ body.paused *{animation-play-state:paused!important}
     <div class="tabs">
       <button class="tab active" data-tab="play">Graj</button>
       <button class="tab" data-tab="skins">Skórki</button>
+      <button class="tab" data-tab="versions">Wersje</button>
       <button class="tab" data-tab="settings">Ustawienia</button>
     </div>
   </header>
@@ -208,6 +209,23 @@ body.paused *{animation-play-state:paused!important}
         <p class="hint">Uwaga: serwery z online-mode=true odrzucą sesję offline. Do gry na serwerze znajomych używaj normalnego logowania Microsoft.</p>
       </div>
 
+
+      <!-- VERSIONS TAB -->
+      <div class="panel-section" id="sec-versions">
+        <div class="row"><span>Launcher</span><b id="verLocal">—</b></div>
+        <div class="row"><span>Najnowszy launcher</span><b id="verRemote">—</b></div>
+        <div class="row"><span>Paczka modów</span><b id="verPack">—</b></div>
+        <div class="row"><span>NeoForge</span><b id="verNeo">—</b></div>
+        <hr>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ghost main" id="btnCheckUpdates">Sprawdź aktualizacje</button>
+          <button class="ghost" id="btnUpdateLauncher" disabled>Aktualizuj launcher</button>
+        </div>
+        <p class="hint" id="updateHint">Launcher sprawdza GitHub Releases (latest) przy starcie i aktualizuje się automatycznie, gdy w manifeście jest nowsza wersja.</p>
+        <hr>
+        <p class="hint">Modpack pobierany jest przy każdym uruchomieniu gry (GRAJ / Napraw). Żeby zawsze brać najnowszy release, manifest_url wskazuje na <code>/releases/latest/download/manifest.json</code>.</p>
+      </div>
+
       <!-- SETTINGS TAB -->
       <div class="panel-section" id="sec-settings">
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText2">6 GB</b></div>
@@ -253,7 +271,8 @@ const $ = id => document.getElementById(id);
 const api = () => window.pywebview.api;
 const state = {
   account: null, offline: false, offline_name: "Player",
-  busy: true, progress: null, prefer_offline: false
+  busy: true, progress: null, prefer_offline: false,
+  versions: null
 };
 let shown = 0, onYes = null;
 
@@ -286,10 +305,12 @@ function render() {
     (signed || offline) ? "GRAJ" : "ZAINSTALUJ";
   $("play").classList.toggle("offline-btn", offline && !signed);
 
-  for (const id of ["account", "play", "repair", "offlineToggle", "offlineName"]) {
+  for (const id of ["account", "play", "repair", "offlineToggle", "offlineName", "btnCheckUpdates"]) {
     const el = $(id);
     if (el) el.disabled = state.busy;
   }
+  const v = state.versions || {};
+  if ($("btnUpdateLauncher")) $("btnUpdateLauncher").disabled = state.busy || !v.can_update_launcher;
   $("bar").classList.toggle("wait", state.busy && state.progress === null);
 
   // skins tab
@@ -365,6 +386,19 @@ window.ui = {
     if ("ram" in changes) setRam(changes.ram);
     if ("offline_name" in changes) state.offline_name = changes.offline_name;
     if ("prefer_offline" in changes) state.prefer_offline = changes.prefer_offline;
+    if ("versions" in changes) {
+      state.versions = changes.versions;
+      const v = changes.versions || {};
+      $("verLocal").textContent = v.local_launcher || "—";
+      $("verRemote").textContent = v.remote_launcher || "brak danych";
+      const pack = v.pack || {};
+      $("verPack").textContent = pack.version ? `${pack.name || "Paczka"} ${pack.version}` : "—";
+      $("verNeo").textContent = pack.neoforge || "—";
+      $("btnUpdateLauncher").disabled = !v.can_update_launcher || state.busy;
+      $("updateHint").textContent = v.can_update_launcher
+        ? `Dostępna aktualizacja launchera: ${v.remote_launcher}. Kliknij „Aktualizuj launcher”.`
+        : "Launcher sprawdza GitHub Releases (latest) przy starcie i aktualizuje się automatycznie.";
+    }
     render();
   },
   error(message) { dialog("Coś poszło nie tak", message); }
@@ -394,6 +428,12 @@ $("offlineName").onchange = e => {
 $("offlineName").onkeydown = e => {
   if (e.key === "Enter") e.target.blur();
 };
+$("btnCheckUpdates").onclick = () => api().check_updates();
+$("btnUpdateLauncher").onclick = () => dialog(
+  "Zaktualizować launcher?",
+  "Pobrana zostanie nowa wersja Launcher.exe z GitHub Releases i launcher uruchomi się ponownie.",
+  () => api().apply_launcher_update()
+);
 
 /* subtle 3D tilt of the logo */
 addEventListener("pointermove", e => {

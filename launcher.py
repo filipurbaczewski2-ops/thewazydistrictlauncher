@@ -182,6 +182,14 @@ class Api:
     def open_logs(self):
         webbrowser.open(self._home.as_uri())
 
+    def check_updates(self):
+        """Force re-check of modpack + launcher updates (called from Wersje tab)."""
+        self._run(self._check_updates)
+
+    def apply_launcher_update(self):
+        """Download and install the newer Launcher.exe from the latest release."""
+        self._run(self._apply_launcher_update)
+
     # ---------- tasks ----------
     def _manifest(self) -> dict | None:
         """Online manifest, else the last good one, else None (no modpack yet)."""
@@ -198,6 +206,9 @@ class Api:
         else:
             title = "Paczka modów niedostępna"
         self._update(pack=f"{title}  ·  NeoForge {MINECRAFT_VERSION}")
+        # Push version details for the Wersje tab
+        info = updater.launcher_update_info(manifest)
+        self._update(versions=info)
         return manifest
 
     def _make_offline(self, name: str) -> dict:
@@ -208,11 +219,41 @@ class Api:
             "offline": True,
         }
 
+    def _check_updates(self):
+        """Manual update check from the Wersje tab."""
+        self._status("Sprawdzanie aktualizacji...")
+        manifest = self._manifest()
+        info = updater.launcher_update_info(manifest)
+        if info.get("can_update_launcher"):
+            self._status(f"Dostępna nowa wersja launchera: {info['remote_launcher']}")
+        elif manifest:
+            pack = info.get("pack") or {}
+            self._status(f"Wszystko aktualne. Paczka: {pack.get('version', '?')}")
+        else:
+            self._status("Nie udało się pobrać informacji o aktualizacjach.")
+
+    def _apply_launcher_update(self):
+        """Download + install newer Launcher.exe and restart."""
+        self._status("Pobieranie nowej wersji launchera...")
+        manifest = self._manifest()
+        if not manifest:
+            raise LauncherError("Brak manifestu — nie można zaktualizować launchera.")
+        info = updater.launcher_update_info(manifest)
+        if not info.get("can_update_launcher"):
+            self._status("Launcher jest już w najnowszej wersji.")
+            return
+        if updater.update_and_restart(manifest, self._progress):
+            self._status("Uruchamianie nowej wersji...")
+            self._window.destroy()
+            return
+        raise LauncherError("Aktualizacja launchera nie powiodła się (tylko Windows .exe).")
+
     def _startup(self):
         """Nothing here may block the player from reaching the launcher."""
         self._status("Sprawdzanie aktualizacji...")
         try:
             manifest = self._manifest()
+            # Auto-update launcher if a newer one is published in the latest GitHub Release
             if manifest and updater.update_and_restart(manifest, self._progress):
                 self._window.destroy()
                 return

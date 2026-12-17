@@ -8,7 +8,13 @@ from .common import LAUNCHER_VERSION, download
 
 
 def _parse(version: str) -> tuple:
-    return tuple(int(part) for part in version.split("."))
+    parts = []
+    for part in version.split("."):
+        try:
+            parts.append(int(part))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
 
 
 def is_newer(remote: str, local: str = LAUNCHER_VERSION) -> bool:
@@ -47,3 +53,28 @@ def update_and_restart(manifest: dict, progress=None) -> bool:
     apply_update(info, exe, progress)
     subprocess.Popen([str(exe)], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
     return True
+
+
+def launcher_update_info(manifest: dict | None) -> dict:
+    """Return structured info about launcher + pack versions for the UI."""
+    local = LAUNCHER_VERSION
+    remote_launcher = None
+    remote_pack = None
+    can_update_launcher = False
+    if manifest:
+        info = manifest.get("launcher") or {}
+        remote_launcher = info.get("version")
+        if remote_launcher:
+            can_update_launcher = is_newer(remote_launcher)
+        pack = manifest.get("pack") or {}
+        remote_pack = {
+            "name": pack.get("name"),
+            "version": pack.get("version"),
+            "neoforge": pack.get("neoforge"),
+        }
+    return {
+        "local_launcher": local,
+        "remote_launcher": remote_launcher,
+        "can_update_launcher": can_update_launcher,
+        "pack": remote_pack,
+    }
