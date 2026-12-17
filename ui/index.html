@@ -31,6 +31,10 @@ input[type=text]:focus{border-color:var(--cyan)}
 
 
 /* custom frameless chrome */
+button,input,a,textarea,select,.tab,.panel,.join,.play,.ghost,.theme-pill{-webkit-app-region:no-drag;app-region:no-drag}
+.titlebar{-webkit-app-region:drag;app-region:drag}
+.titlebar-right,.win-btn{-webkit-app-region:no-drag;app-region:no-drag}
+
 .titlebar{position:fixed;top:0;left:0;right:0;height:42px;z-index:20;display:flex;align-items:center;justify-content:space-between;
   padding:0 10px 0 14px;-webkit-app-region:drag;app-region:drag;
   background:linear-gradient(180deg,rgba(28,14,56,.95),rgba(12,6,28,.88));
@@ -573,6 +577,18 @@ on("btnUpdateLauncher", () => dialog(
   "Pobrana zostanie nowa wersja Launcher.exe z GitHub Releases i launcher uruchomi się ponownie.",
   () => { const a = api(); if (a) a.apply_launcher_update(); }
 ));
+const tb = document.querySelector(".titlebar");
+if (tb) {
+  tb.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    if (e.target.closest(".win-btn, .titlebar-right")) return;
+    const a = api(); if (a && a.start_drag) a.start_drag();
+  });
+  tb.addEventListener("dblclick", e => {
+    if (e.target.closest(".win-btn, .titlebar-right")) return;
+    const a = api(); if (a) a.toggle_maximize();
+  });
+}
 on("winMin", () => { const a = api(); if (a) a.minimize_window(); });
 on("winMax", () => { const a = api(); if (a) a.toggle_maximize(); });
 on("winClose", () => { const a = api(); if (a) a.close_window(); });

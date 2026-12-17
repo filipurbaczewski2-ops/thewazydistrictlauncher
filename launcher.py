@@ -51,6 +51,7 @@ class Api:
         self._game_proc = None        # running Minecraft process
         self._watch_stop = threading.Event()
         self._rpc = DiscordRPC(self._config.get("discord_client_id"))
+        self._maximized = False
 
     # ---------- messages to the interface ----------
     def _js(self, function: str, value) -> None:
@@ -211,12 +212,40 @@ class Api:
         if not self._window:
             return
         try:
-            self._window.maximize()
-        except Exception:
-            try:
+            if self._maximized:
                 self._window.restore()
-            except Exception:
-                logging.debug("maximize/restore not supported", exc_info=True)
+                self._maximized = False
+            else:
+                self._window.maximize()
+                self._maximized = True
+        except Exception:
+            logging.debug("maximize/restore failed", exc_info=True)
+            self._maximized = False
+
+    def start_drag(self):
+        """Begin a native window drag (Windows). Called from the titlebar."""
+        if sys.platform != "win32" or not self._window:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            # Prefer GUI-provided handle when available
+            hwnd = None
+            for attr in ("native_handle", "hwnd", "_hwnd"):
+                hwnd = getattr(self._window, attr, None)
+                if hwnd:
+                    break
+            if not hwnd:
+                # Fallback: foreground window (our launcher)
+                hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return
+            user32.ReleaseCapture()
+            # WM_NCLBUTTONDOWN = 0x00A1, HTCAPTION = 2
+            user32.SendMessageW(wintypes.HWND(int(hwnd)), 0x00A1, 2, 0)
+        except Exception:
+            logging.debug("start_drag failed", exc_info=True)
 
     def close_window(self):
         if self._window:
@@ -511,7 +540,7 @@ def main():
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
         width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
-        frameless=True, easy_drag=False, text_select=False, shadow=True)
+        frameless=True, easy_drag=True, text_select=False, shadow=True)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:
