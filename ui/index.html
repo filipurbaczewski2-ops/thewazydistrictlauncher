@@ -23,14 +23,35 @@ body.theme-midnight{--accent1:#1e3a5f;--accent2:#60a5fa;--violet:#1e3a5f;--pink:
 .theme-pill[data-theme=emerald]{background:linear-gradient(135deg,#0d9488,#34d399)}
 .theme-pill[data-theme=sunset]{background:linear-gradient(135deg,#c2410c,#fb923c)}
 .theme-pill[data-theme=midnight]{background:linear-gradient(135deg,#1e3a5f,#60a5fa)}
-.friends-box{flex:1;min-height:120px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px;overflow:auto;font-size:13px;color:var(--dim)}
-.friends-row{display:flex;gap:8px;margin-top:8px}
-.friends-row input{flex:1}
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%;overflow:hidden;background:#0d0720;color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;cursor:default}
+html,body{height:100%;overflow:hidden;background:#0d0720;border:1px solid rgba(255,255,255,.06);color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;cursor:default}
 button,input{font:inherit;color:inherit}
 input[type=text]{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:10px 14px;outline:none;width:100%}
 input[type=text]:focus{border-color:var(--cyan)}
+
+
+/* custom frameless chrome */
+.titlebar{position:fixed;top:0;left:0;right:0;height:42px;z-index:20;display:flex;align-items:center;justify-content:space-between;
+  padding:0 10px 0 14px;-webkit-app-region:drag;app-region:drag;
+  background:linear-gradient(180deg,rgba(28,14,56,.95),rgba(12,6,28,.88));
+  border-bottom:1px solid transparent;
+  border-image:linear-gradient(90deg,transparent,var(--pink),var(--cyan),var(--sun),transparent) 1;
+  box-shadow:0 1px 0 rgba(255,111,174,.25),0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(14px)}
+.titlebar::after{content:"";position:absolute;left:10%;right:10%;bottom:0;height:1px;
+  background:linear-gradient(90deg,transparent,var(--pink),var(--cyan),transparent);opacity:.85;pointer-events:none}
+.titlebar-left{display:flex;align-items:center;gap:10px;min-width:0}
+.titlebar-left img{width:22px;height:22px;border-radius:6px;pointer-events:none}
+.titlebar-title{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+  background:linear-gradient(100deg,var(--sun),var(--pink),var(--cyan));background-size:200% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap}
+.titlebar-right{display:flex;gap:6px;-webkit-app-region:no-drag;app-region:no-drag}
+.win-btn{width:36px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--dim);cursor:pointer;
+  display:grid;place-items:center;transition:background .2s,color .2s}
+.win-btn:hover{background:rgba(255,255,255,.1);color:var(--text)}
+.win-btn.close:hover{background:#e11d48;color:#fff}
+.win-btn svg{width:12px;height:12px;fill:currentColor}
+.app{padding-top:52px}
+footer{bottom:10px}
 
 /* background */
 .sky{position:fixed;inset:0;background:radial-gradient(120% 90% at 20% 0%,#2a1463 0%,#130a30 45%,#090516 100%)}
@@ -156,6 +177,24 @@ body.paused *{animation-play-state:paused!important}
 </style>
 </head>
 <body>
+
+<div class="titlebar">
+  <div class="titlebar-left">
+    <img src="logo.png" alt="">
+    <span class="titlebar-title">The Wazy District</span>
+  </div>
+  <div class="titlebar-right">
+    <button class="win-btn" id="winMin" title="Minimalizuj" aria-label="Minimalizuj">
+      <svg viewBox="0 0 12 12"><rect y="5" width="12" height="2" rx="1"/></svg>
+    </button>
+    <button class="win-btn" id="winMax" title="Maksymalizuj" aria-label="Maksymalizuj">
+      <svg viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    </button>
+    <button class="win-btn close" id="winClose" title="Zamknij" aria-label="Zamknij">
+      <svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</div>
 <div class="sky"></div>
 <div class="aurora a1"></div><div class="aurora a2"></div><div class="aurora a3"></div>
 <div class="floor"></div>
@@ -176,7 +215,6 @@ body.paused *{animation-play-state:paused!important}
       <button class="tab active" data-tab="play">Graj</button>
       <button class="tab" data-tab="skins">Skórki</button>
       <button class="tab" data-tab="versions">Wersje</button>
-      <button class="tab" data-tab="friends">Znajomi</button>
       <button class="tab" data-tab="settings">Ustawienia</button>
     </div>
   </header>
@@ -246,24 +284,7 @@ body.paused *{animation-play-state:paused!important}
         <hr>
         <p class="hint">Modpack pobierany jest przy każdym uruchomieniu gry (GRAJ / Napraw). Żeby zawsze brać najnowszy release, manifest_url wskazuje na <code>/releases/latest/download/manifest.json</code>.</p>
       </div>
-
-
-      <!-- FRIENDS TAB -->
-      <div class="panel-section" id="sec-friends">
-        <p class="hint">Lista lokalna (na tym komputerze). Czat na żywo między launcherami wymaga osobnego serwera — na razie możesz dodać znajomych i trzymać ich nicki tutaj. Powiadomienia Windows pojawią się przy starcie/zakończeniu gry.</p>
-        <div class="friends-box" id="friendsList">Brak zapisanych znajomych.</div>
-        <div class="friends-row">
-          <input type="text" id="friendName" maxlength="16" placeholder="Nick znajomego">
-          <button class="ghost" id="friendAdd">Dodaj</button>
-        </div>
-        <hr>
-        <div class="field">
-          <label>Discord (opcjonalnie)</label>
-          <input type="text" id="discordInvite" placeholder="https://discord.gg/...">
-          <button class="ghost" id="discordOpen" style="margin-top:8px">Otwórz Discord</button>
-        </div>
-      </div>
-      <!-- SETTINGS TAB -->
+<!-- SETTINGS TAB -->
       <div class="panel-section" id="sec-settings">
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText2">6 GB</b></div>
         <input type="range" id="ram2" min="2" max="16" value="6" aria-label="Pamięć RAM">
@@ -334,10 +355,8 @@ const state = {
   versions: null, installed: false, running: false,
   server_host: "", server_port: 25565, jvm_args: "",
   resolution_w: 1920, resolution_h: 1080, fullscreen: false,
-  theme: "violet", friends: []
+  theme: "violet"
 };
-try { state.friends = JSON.parse(localStorage.getItem("twd_friends") || "[]"); } catch(e) {}
-const discordSaved = localStorage.getItem("twd_discord") || "";
 let shown = 0, onYes = null;
 
 /* tabs */
@@ -493,10 +512,6 @@ function applyTheme(name) {
   document.body.classList.add("theme-" + (name || "violet"));
   document.querySelectorAll(".theme-pill").forEach(p => p.classList.toggle("active", p.dataset.theme === name));
 }
-function renderFriends() {
-  const box = $("friendsList");
-  if (!box) return;
-  if (!state.friends.length) { box.textContent = "Brak zapisanych znajomych."; return; }
   box.innerHTML = state.friends.map(n => `<div style="padding:4px 0;display:flex;justify-content:space-between"><span>${n}</span><button data-f="${n}" class="ghost" style="padding:2px 8px;font-size:11px">Usuń</button></div>`).join("");
   box.querySelectorAll("button[data-f]").forEach(b => b.onclick = () => {
     state.friends = state.friends.filter(x => x !== b.dataset.f);
@@ -552,20 +567,6 @@ document.querySelectorAll(".theme-pill").forEach(p => p.onclick = () => {
   applyTheme(state.theme);
   api().save_settings({ theme: state.theme });
 });
-$("friendAdd").onclick = () => {
-  const n = ($("friendName").value || "").trim();
-  if (n.length < 3) return;
-  if (!state.friends.includes(n)) state.friends.push(n);
-  localStorage.setItem("twd_friends", JSON.stringify(state.friends));
-  $("friendName").value = "";
-  renderFriends();
-};
-$("discordOpen").onclick = () => {
-  const u = ($("discordInvite").value || discordSaved || "").trim();
-  if (u) { localStorage.setItem("twd_discord", u); window.open(u, "_blank"); }
-};
-if ($("discordInvite")) $("discordInvite").value = discordSaved;
-renderFriends();
 applyTheme(state.theme);
 $("btnCheckUpdates").onclick = () => api().check_updates();
 $("btnUpdateLauncher").onclick = () => dialog(
@@ -620,6 +621,10 @@ document.addEventListener("visibilitychange", () => document.body.classList.togg
 
 setRam(6); render();
 setTimeout(() => document.body.classList.add("live"), 1200);
+
+$("winMin").onclick = () => api().minimize_window();
+$("winMax").onclick = () => api().toggle_maximize();
+$("winClose").onclick = () => api().close_window();
 addEventListener("pywebviewready", () => api().ready());
 </script>
 </body>

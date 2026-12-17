@@ -197,6 +197,29 @@ class Api:
     def open_logs(self):
         webbrowser.open(self._home.as_uri())
 
+    def minimize_window(self):
+        if self._window:
+            self._window.minimize()
+
+    def toggle_maximize(self):
+        if not self._window:
+            return
+        try:
+            # pywebview 4+/5+/6: restore/maximize
+            if getattr(self._window, "maximized", False):
+                self._window.restore()
+            else:
+                self._window.maximize()
+        except Exception:
+            try:
+                self._window.toggle_fullscreen()
+            except Exception:
+                pass
+
+    def close_window(self):
+        if self._window:
+            self._window.destroy()
+
     def save_settings(self, data: dict):
         """Persist launcher settings from the UI."""
         s = self._settings
@@ -469,7 +492,8 @@ def main():
     api = Api()
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
-        width=1080, height=720, min_size=(940, 640), background_color="#0d0720")
+        width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
+        frameless=True, easy_drag=False, text_select=False)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:
