@@ -4,11 +4,12 @@ import json
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 
 import requests
 
-LAUNCHER_VERSION = "1.1.0"
+LAUNCHER_VERSION = "1.2.0"
 
 # This launcher installs exactly this: Minecraft 26.3 with NeoForge. Nothing online can change that.
 MINECRAFT_VERSION = "26.3"
@@ -18,6 +19,11 @@ NEOFORGE_VERSION = "26.3.0.119"
 
 class LauncherError(Exception):
     """An error whose message is safe to show to the player."""
+
+
+def offline_uuid(name: str) -> str:
+    """Minecraft offline UUID (version 3, OfflinePlayer namespace)."""
+    return str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{name}"))
 
 
 def resource_dir() -> Path:

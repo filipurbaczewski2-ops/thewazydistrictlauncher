@@ -70,7 +70,9 @@ A ready-made zip works too: `--pack mods.zip`.
 ## Good to know
 
 * All mods in the zip must be NeoForge mods for 26.3.
-* Every player needs their own copy of Minecraft: Java Edition. There is no offline/cracked mode.
+* Every player needs their own copy of Minecraft: Java Edition for online play.
+  The launcher includes an offline/testing mode (custom username, no Microsoft login)
+  for singleplayer and launcher development. Online-mode servers will reject offline sessions.
 * Only send the .exe to people you trust, and protect your GitHub account: whoever can edit the
   release can run code on your friends' PCs.
 * Some mods do not allow re-uploading their files. Check their licences if the repository is public.

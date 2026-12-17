@@ -68,10 +68,17 @@ def ensure_installed(pack: dict, game_dir: Path, status, progress) -> str:
 
 
 def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: dict, pack: dict):
+    """Launch Minecraft. session may be online (Microsoft) or offline (testing).
+
+    Offline sessions (token missing / "0" or offline=True) start the game without
+    a real access token. Perfect for testing the launcher and singleplayer.
+    Online-mode multiplayer servers will reject offline sessions.
+    """
+    is_offline = bool(session.get("offline") or session.get("token") in (None, "", "0"))
     options = {
         "username": session["name"],
         "uuid": session["uuid"],
-        "token": session["token"],
+        "token": "0" if is_offline else session["token"],
         "launcherName": config["launcher_name"],
         "launcherVersion": LAUNCHER_VERSION,
         "gameDirectory": str(game_dir),

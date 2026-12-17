@@ -11,7 +11,8 @@ import requests
 from core import game, modpack, updater
 from core.auth import Auth
 from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, LauncherError, data_dir,
-                         fetch_manifest, load_config, read_json, resource_dir, write_json)
+                         fetch_manifest, load_config, offline_uuid, read_json, resource_dir,
+                         write_json)
 
 
 class Api:
@@ -25,10 +26,15 @@ class Api:
         logging.basicConfig(filename=self._home / "launcher.log", level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
         self._settings_path = self._home / "settings.json"
-        self._settings = read_json(self._settings_path, {"ram_mb": 6144})
+        self._settings = read_json(self._settings_path, {
+            "ram_mb": 6144,
+            "offline_name": "Player",
+            "prefer_offline": False,
+        })
         self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
                           self._home / "account.dat")
-        self._session = None
+        self._session = None          # online Microsoft session
+        self._offline = None          # offline session dict when active
         self._window = None
         self._lock = threading.Lock()
         self._busy = False
@@ -54,7 +60,15 @@ class Api:
             self._update(progress=min(done / total, 1))
 
     def _account(self) -> None:
-        self._update(account=self._session["name"] if self._session else None)
+        if self._session:
+            self._update(account=self._session["name"], offline=False,
+                         offline_name=self._settings.get("offline_name", "Player"))
+        elif self._offline:
+            self._update(account=self._offline["name"], offline=True,
+                         offline_name=self._offline["name"])
+        else:
+            self._update(account=None, offline=False,
+                         offline_name=self._settings.get("offline_name", "Player"))
 
     def _run(self, task) -> None:
         with self._lock:
@@ -89,8 +103,13 @@ class Api:
 
     # ---------- called by the interface ----------
     def ready(self):
-        self._update(title=self._config["launcher_name"], version=LAUNCHER_VERSION,
-                     ram=self._settings["ram_mb"] // 1024)
+        self._update(
+            title=self._config["launcher_name"],
+            version=LAUNCHER_VERSION,
+            ram=self._settings["ram_mb"] // 1024,
+            offline_name=self._settings.get("offline_name", "Player"),
+            prefer_offline=bool(self._settings.get("prefer_offline")),
+        )
         if not self._started:
             self._started = True
             self._run(self._startup)
@@ -104,23 +123,64 @@ class Api:
                 return
         self._auth.logout()
         self._session = None
+        self._offline = None
         self._account()
         self._status("Wylogowano.")
 
-    def play(self, ram_gb):
-        if not self._session:
+    def set_offline_name(self, name: str):
+        """Save offline username (for testing / offline mode)."""
+        name = (name or "Player").strip()[:16] or "Player"
+        # Minecraft usernames: 3-16 chars, alphanumeric + underscore
+        clean = "".join(c for c in name if c.isalnum() or c == "_")[:16]
+        if len(clean) < 3:
+            clean = "Player"
+        self._settings["offline_name"] = clean
+        write_json(self._settings_path, self._settings)
+        if self._offline:
+            self._offline = self._make_offline(clean)
+        self._account()
+        return clean
+
+    def enable_offline(self, enabled: bool = True):
+        """Switch to offline session (or clear it)."""
+        with self._lock:
+            if self._busy:
+                return
+        if enabled:
+            name = self._settings.get("offline_name", "Player")
+            self._offline = self._make_offline(name)
+            self._settings["prefer_offline"] = True
+        else:
+            self._offline = None
+            self._settings["prefer_offline"] = False
+        write_json(self._settings_path, self._settings)
+        self._account()
+        if enabled:
+            self._status(f"Tryb offline: {self._offline['name']} (tylko testy / singleplayer)")
+        else:
+            self._status("Tryb offline wyłączony.")
+
+    def play(self, ram_gb, offline: bool = False):
+        """Install / launch. offline=True forces offline session even if logged in."""
+        use_offline = offline or self._offline or (
+            not self._session and self._settings.get("prefer_offline"))
+        if not self._session and not use_offline:
+            # No account and not requesting offline → just install
             self._run(lambda: self._play(0, start=False))
             return
         ram_mb = max(2, min(16, int(ram_gb))) * 1024
         self._settings["ram_mb"] = ram_mb
         write_json(self._settings_path, self._settings)
-        self._run(lambda: self._play(ram_mb))
+        self._run(lambda: self._play(ram_mb, offline=bool(use_offline)))
 
     def repair(self):
         self._run(lambda: self._play(0, force=True, start=False))
 
     def open_folder(self):
         webbrowser.open(self._game_dir.as_uri())
+
+    def open_logs(self):
+        webbrowser.open(self._home.as_uri())
 
     # ---------- tasks ----------
     def _manifest(self) -> dict | None:
@@ -140,6 +200,14 @@ class Api:
         self._update(pack=f"{title}  ·  NeoForge {MINECRAFT_VERSION}")
         return manifest
 
+    def _make_offline(self, name: str) -> dict:
+        return {
+            "name": name,
+            "uuid": offline_uuid(name),
+            "token": "0",
+            "offline": True,
+        }
+
     def _startup(self):
         """Nothing here may block the player from reaching the launcher."""
         self._status("Sprawdzanie aktualizacji...")
@@ -156,32 +224,52 @@ class Api:
             self._session = self._auth.refresh()
         except Exception:
             logging.exception("automatic sign-in")
-        self._status("Gotowe do gry" if self._session
-                     else "Nie zalogowano. Możesz zainstalować grę teraz i zalogować się, żeby grać.")
+        if not self._session and self._settings.get("prefer_offline"):
+            self._offline = self._make_offline(self._settings.get("offline_name", "Player"))
+        if self._session:
+            self._status("Gotowe do gry")
+        elif self._offline:
+            self._status(f"Tryb offline: {self._offline['name']} — gotowe do testów")
+        else:
+            self._status("Nie zalogowano. Możesz zainstalować grę lub włączyć tryb offline.")
 
     def _login(self):
         self._status("Dokończ logowanie w przeglądarce...")
         self._session = self._auth.login()
+        self._offline = None
+        self._settings["prefer_offline"] = False
+        write_json(self._settings_path, self._settings)
         self._status("Gotowe do gry")
 
-    def _play(self, ram_mb, force=False, start=True):
+    def _play(self, ram_mb, force=False, start=True, offline=False):
         manifest = self._manifest()
         pack = manifest["pack"] if manifest else {}
+        session = None
         if start:
-            # Minecraft tokens expire, so get a fresh one for every start
-            self._session = self._auth.refresh()
-            if not self._session:
-                raise LauncherError("Sesja wygasła. Zaloguj się ponownie.")
+            if offline or self._offline:
+                name = (self._offline or {}).get("name") or self._settings.get("offline_name", "Player")
+                session = self._make_offline(name)
+                self._offline = session
+            else:
+                # Minecraft tokens expire, so get a fresh one for every start
+                self._session = self._auth.refresh()
+                if not self._session:
+                    raise LauncherError("Sesja wygasła. Zaloguj się ponownie lub użyj trybu offline.")
+                session = self._session
         version_id = game.ensure_installed(pack, self._game_dir, self._status, self._progress)
         if manifest:
             modpack.sync(pack, self._game_dir, self._status, self._progress, force=force)
         if not start:
             done = ("Gra i paczka modów są zainstalowane." if manifest
                     else "Gra zainstalowana, bez paczki modów.")
-            self._status(done if self._session else f"{done} Zaloguj się, żeby grać.")
+            if self._session or self._offline:
+                self._status(done)
+            else:
+                self._status(f"{done} Zaloguj się lub włącz tryb offline, żeby grać.")
             return
-        self._status("Uruchamianie Minecrafta...")
-        game.launch(version_id, self._game_dir, self._session, ram_mb, self._config, pack)
+        mode = "offline" if session.get("offline") else "online"
+        self._status(f"Uruchamianie Minecrafta ({mode})...")
+        game.launch(version_id, self._game_dir, session, ram_mb, self._config, pack)
         self._status("Minecraft działa. Miłej gry!")
         self._window.minimize()
 
@@ -193,7 +281,7 @@ def main():
     api = Api()
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
-        width=1040, height=680, min_size=(920, 620), background_color="#0d0720")
+        width=1080, height=720, min_size=(940, 640), background_color="#0d0720")
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:
