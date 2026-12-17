@@ -30,6 +30,13 @@ class Api:
             "ram_mb": 6144,
             "offline_name": "Player",
             "prefer_offline": False,
+            "server_host": "",
+            "server_port": 25565,
+            "jvm_args": "",
+            "resolution_w": 1920,
+            "resolution_h": 1080,
+            "fullscreen": False,
+            "theme": "violet",
         })
         self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
                           self._home / "account.dat")
@@ -40,6 +47,8 @@ class Api:
         self._busy = False
         self._started = False
         self._last_progress = 0.0
+        self._game_proc = None        # running Minecraft process
+        self._watch_stop = threading.Event()
 
     # ---------- messages to the interface ----------
     def _js(self, function: str, value) -> None:
@@ -103,16 +112,17 @@ class Api:
 
     # ---------- called by the interface ----------
     def ready(self):
+        self._push_settings()
         self._update(
             title=self._config["launcher_name"],
             version=LAUNCHER_VERSION,
-            ram=self._settings["ram_mb"] // 1024,
-            offline_name=self._settings.get("offline_name", "Player"),
-            prefer_offline=bool(self._settings.get("prefer_offline")),
+            installed=self._is_installed(),
+            running=self._is_running(),
         )
         if not self._started:
             self._started = True
             self._run(self._startup)
+            threading.Thread(target=self._watch_game, daemon=True).start()
 
     def login(self):
         self._run(self._login)
@@ -160,8 +170,13 @@ class Api:
         else:
             self._status("Tryb offline wyłączony.")
 
-    def play(self, ram_gb, offline: bool = False):
-        """Install / launch. offline=True forces offline session even if logged in."""
+    def play(self, ram_gb, offline: bool = False, join: bool = False):
+        """Install / launch. offline=True forces offline session even if logged in.
+        join=True auto-connects to the server configured in settings.
+        """
+        if self._is_running():
+            self.terminate_game()
+            return
         use_offline = offline or self._offline or (
             not self._session and self._settings.get("prefer_offline"))
         if not self._session and not use_offline:
@@ -171,7 +186,7 @@ class Api:
         ram_mb = max(2, min(16, int(ram_gb))) * 1024
         self._settings["ram_mb"] = ram_mb
         write_json(self._settings_path, self._settings)
-        self._run(lambda: self._play(ram_mb, offline=bool(use_offline)))
+        self._run(lambda: self._play(ram_mb, offline=bool(use_offline), join=bool(join)))
 
     def repair(self):
         self._run(lambda: self._play(0, force=True, start=False))
@@ -181,6 +196,77 @@ class Api:
 
     def open_logs(self):
         webbrowser.open(self._home.as_uri())
+
+    def save_settings(self, data: dict):
+        """Persist launcher settings from the UI."""
+        s = self._settings
+        if "ram_gb" in data:
+            s["ram_mb"] = max(2, min(16, int(data["ram_gb"]))) * 1024
+        if "server_host" in data:
+            s["server_host"] = str(data["server_host"] or "").strip()
+        if "server_port" in data:
+            try:
+                s["server_port"] = max(1, min(65535, int(data["server_port"])))
+            except (TypeError, ValueError):
+                s["server_port"] = 25565
+        if "jvm_args" in data:
+            s["jvm_args"] = str(data["jvm_args"] or "").strip()
+        if "resolution_w" in data:
+            try:
+                s["resolution_w"] = max(640, min(7680, int(data["resolution_w"])))
+            except (TypeError, ValueError):
+                pass
+        if "resolution_h" in data:
+            try:
+                s["resolution_h"] = max(480, min(4320, int(data["resolution_h"])))
+            except (TypeError, ValueError):
+                pass
+        if "fullscreen" in data:
+            s["fullscreen"] = bool(data["fullscreen"])
+        if "theme" in data and data["theme"] in ("violet", "emerald", "sunset", "midnight"):
+            s["theme"] = data["theme"]
+        write_json(self._settings_path, s)
+        self._push_settings()
+        return True
+
+    def join_server(self, ram_gb):
+        """Launch and auto-connect to the configured server."""
+        host = (self._settings.get("server_host") or "").strip()
+        if not host:
+            self._fail("Ustaw adres serwera w zakładce Ustawienia.")
+            return
+        offline = bool(self._offline or (not self._session and self._settings.get("prefer_offline")))
+        if self._is_running():
+            self.terminate_game()
+            return
+        if not self._session and not offline:
+            self._fail("Zaloguj się lub włącz tryb offline, żeby dołączyć do serwera.")
+            return
+        ram_mb = max(2, min(16, int(ram_gb))) * 1024
+        self._settings["ram_mb"] = ram_mb
+        write_json(self._settings_path, self._settings)
+        self._run(lambda: self._play(ram_mb, offline=offline, join=True))
+
+    def terminate_game(self):
+        """Kill the running Minecraft process."""
+        proc = self._game_proc
+        if not proc or proc.poll() is not None:
+            self._game_proc = None
+            self._update(running=False)
+            self._status("Minecraft nie działa.")
+            return
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+        except Exception as exc:
+            logging.warning("terminate: %s", exc)
+        self._game_proc = None
+        self._update(running=False)
+        self._status("Minecraft został zamknięty.")
+
 
     def check_updates(self):
         """Force re-check of modpack + launcher updates (called from Wersje tab)."""
@@ -282,7 +368,49 @@ class Api:
         write_json(self._settings_path, self._settings)
         self._status("Gotowe do gry")
 
-    def _play(self, ram_mb, force=False, start=True, offline=False):
+    def _is_installed(self) -> bool:
+        try:
+            cache = self._home / "manifest.json"
+            manifest = read_json(cache, {}) or None
+            pack = (manifest or {}).get("pack") or {}
+            return game.is_installed(self._game_dir, pack)
+        except Exception:
+            return False
+
+    def _is_running(self) -> bool:
+        proc = self._game_proc
+        if proc is None:
+            return False
+        if proc.poll() is not None:
+            self._game_proc = None
+            return False
+        return True
+
+    def _push_settings(self):
+        s = self._settings
+        self._update(
+            ram=s["ram_mb"] // 1024,
+            offline_name=s.get("offline_name", "Player"),
+            prefer_offline=bool(s.get("prefer_offline")),
+            server_host=s.get("server_host", ""),
+            server_port=s.get("server_port", 25565),
+            jvm_args=s.get("jvm_args", ""),
+            resolution_w=s.get("resolution_w", 1920),
+            resolution_h=s.get("resolution_h", 1080),
+            fullscreen=bool(s.get("fullscreen")),
+            theme=s.get("theme", "violet"),
+            installed=self._is_installed(),
+            running=self._is_running(),
+        )
+
+    def _watch_game(self):
+        """Poll the game process so the UI can switch GRAJ ↔ TERMINUJ."""
+        while not self._watch_stop.is_set():
+            running = self._is_running()
+            self._update(running=running, installed=self._is_installed())
+            time.sleep(1.5)
+
+    def _play(self, ram_mb, force=False, start=True, offline=False, join=False):
         manifest = self._manifest()
         pack = manifest["pack"] if manifest else {}
         session = None
@@ -300,6 +428,7 @@ class Api:
         version_id = game.ensure_installed(pack, self._game_dir, self._status, self._progress)
         if manifest:
             modpack.sync(pack, self._game_dir, self._status, self._progress, force=force)
+        self._update(installed=True)
         if not start:
             done = ("Gra i paczka modów są zainstalowane." if manifest
                     else "Gra zainstalowana, bez paczki modów.")
@@ -309,10 +438,28 @@ class Api:
                 self._status(f"{done} Zaloguj się lub włącz tryb offline, żeby grać.")
             return
         mode = "offline" if session.get("offline") else "online"
-        self._status(f"Uruchamianie Minecrafta ({mode})...")
-        game.launch(version_id, self._game_dir, session, ram_mb, self._config, pack)
+        host = (self._settings.get("server_host") or "").strip() if join else ""
+        port = int(self._settings.get("server_port") or 25565) if host else None
+        extra_jvm = [a for a in (self._settings.get("jvm_args") or "").split() if a]
+        res = (int(self._settings.get("resolution_w") or 1920),
+               int(self._settings.get("resolution_h") or 1080))
+        fullscreen = bool(self._settings.get("fullscreen"))
+        if host:
+            self._status(f"Uruchamianie Minecrafta ({mode}) → {host}:{port}...")
+        else:
+            self._status(f"Uruchamianie Minecrafta ({mode})...")
+        proc = game.launch(
+            version_id, self._game_dir, session, ram_mb, self._config, pack,
+            server=host or None, port=port, extra_jvm=extra_jvm,
+            resolution=res, fullscreen=fullscreen,
+        )
+        self._game_proc = proc
+        self._update(running=True)
         self._status("Minecraft działa. Miłej gry!")
-        self._window.minimize()
+        try:
+            self._window.minimize()
+        except Exception:
+            pass
 
 
 def main():

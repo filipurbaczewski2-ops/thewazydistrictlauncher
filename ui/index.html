@@ -5,7 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Wazy District Launcher</title>
 <style>
-:root{--ink:#150a33;--violet:#5b28c4;--sun:#ffd36b;--pink:#ff6fae;--cyan:#7cf0ff;--text:#f6f1ff;--dim:#a99fc9;--ease:cubic-bezier(.16,1,.3,1);--panel:rgba(46,26,96,.82)}
+:root{--ink:#150a33;--violet:#5b28c4;--sun:#ffd36b;--pink:#ff6fae;--cyan:#7cf0ff;--text:#f6f1ff;--dim:#a99fc9;--ease:cubic-bezier(.16,1,.3,1);--panel:rgba(46,26,96,.82);--accent1:#5b28c4;--accent2:#ff6fae}
+body.theme-violet{--accent1:#5b28c4;--accent2:#ff6fae;--violet:#5b28c4;--pink:#ff6fae}
+body.theme-emerald{--accent1:#0d9488;--accent2:#34d399;--violet:#0f766e;--pink:#34d399;--sun:#a7f3d0;--cyan:#5eead4}
+body.theme-sunset{--accent1:#c2410c;--accent2:#fb923c;--violet:#9a3412;--pink:#fb923c;--sun:#fdba74;--cyan:#fde68a}
+body.theme-midnight{--accent1:#1e3a5f;--accent2:#60a5fa;--violet:#1e3a5f;--pink:#60a5fa;--sun:#93c5fd;--cyan:#7dd3fc}
+.panel-section{opacity:0;transform:translateY(10px);pointer-events:none;position:absolute;inset:0;padding:inherit;display:flex!important;flex-direction:column;gap:14px;transition:opacity .28s var(--ease),transform .28s var(--ease)}
+.panel-section.active{opacity:1;transform:none;pointer-events:auto;position:relative}
+.panel{position:relative}
+.join{width:100%;height:44px;margin-top:10px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);font-weight:700;letter-spacing:.08em;cursor:pointer;transition:background .25s,transform .25s var(--ease)}
+.join:hover:not(:disabled){background:rgba(255,255,255,.16);transform:translateY(-1px)}
+.play.running{background:linear-gradient(180deg,#f87171,#dc2626);box-shadow:0 7px 0 #7f1d1d,0 16px 36px rgba(220,38,38,.35);color:#fff}
+.theme-pills{display:flex;gap:8px;flex-wrap:wrap}
+.theme-pill{width:28px;height:28px;border-radius:50%;border:2px solid rgba(255,255,255,.25);cursor:pointer}
+.theme-pill.active{outline:2px solid var(--cyan);outline-offset:2px}
+.theme-pill[data-theme=violet]{background:linear-gradient(135deg,#5b28c4,#ff6fae)}
+.theme-pill[data-theme=emerald]{background:linear-gradient(135deg,#0d9488,#34d399)}
+.theme-pill[data-theme=sunset]{background:linear-gradient(135deg,#c2410c,#fb923c)}
+.theme-pill[data-theme=midnight]{background:linear-gradient(135deg,#1e3a5f,#60a5fa)}
+.friends-box{flex:1;min-height:120px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px;overflow:auto;font-size:13px;color:var(--dim)}
+.friends-row{display:flex;gap:8px;margin-top:8px}
+.friends-row input{flex:1}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;background:#0d0720;color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;cursor:default}
 button,input{font:inherit;color:inherit}
@@ -55,8 +75,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 @keyframes float{50%{transform:translateY(-12px)}}
 
 .panel{align-self:stretch;display:flex;flex-direction:column;background:linear-gradient(160deg,var(--panel),rgba(20,11,48,.9));border:1px solid rgba(255,255,255,.13);border-radius:22px;padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09);min-height:0;overflow:auto}
-.panel-section{display:none;flex-direction:column;gap:14px;flex:1}
-.panel-section.active{display:flex}
+/* panel-section transitions defined above */
 .account{display:flex;align-items:center;gap:12px}
 .avatar{width:48px;height:48px;flex:none;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:20px;background:linear-gradient(145deg,var(--violet),#33157a);color:#fff;transition:background .5s,transform .5s var(--ease);overflow:hidden}
 .avatar img{width:100%;height:100%;object-fit:cover}
@@ -157,6 +176,7 @@ body.paused *{animation-play-state:paused!important}
       <button class="tab active" data-tab="play">Graj</button>
       <button class="tab" data-tab="skins">Skórki</button>
       <button class="tab" data-tab="versions">Wersje</button>
+      <button class="tab" data-tab="friends">Znajomi</button>
       <button class="tab" data-tab="settings">Ustawienia</button>
     </div>
   </header>
@@ -177,6 +197,7 @@ body.paused *{animation-play-state:paused!important}
         <hr>
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText">6 GB</b></div>
         <input type="range" id="ram" min="2" max="16" value="6" aria-label="Pamięć RAM w gigabajtach">
+        <button class="join" id="join" disabled>DOŁĄCZ DO SERWERA</button>
         <button class="play" id="play" disabled>ZAINSTALUJ</button>
         <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
         <div class="line"><span id="status" role="status"></span><span id="percent"></span></div>
@@ -226,27 +247,65 @@ body.paused *{animation-play-state:paused!important}
         <p class="hint">Modpack pobierany jest przy każdym uruchomieniu gry (GRAJ / Napraw). Żeby zawsze brać najnowszy release, manifest_url wskazuje na <code>/releases/latest/download/manifest.json</code>.</p>
       </div>
 
+
+      <!-- FRIENDS TAB -->
+      <div class="panel-section" id="sec-friends">
+        <p class="hint">Lista lokalna (na tym komputerze). Czat na żywo między launcherami wymaga osobnego serwera — na razie możesz dodać znajomych i trzymać ich nicki tutaj. Powiadomienia Windows pojawią się przy starcie/zakończeniu gry.</p>
+        <div class="friends-box" id="friendsList">Brak zapisanych znajomych.</div>
+        <div class="friends-row">
+          <input type="text" id="friendName" maxlength="16" placeholder="Nick znajomego">
+          <button class="ghost" id="friendAdd">Dodaj</button>
+        </div>
+        <hr>
+        <div class="field">
+          <label>Discord (opcjonalnie)</label>
+          <input type="text" id="discordInvite" placeholder="https://discord.gg/...">
+          <button class="ghost" id="discordOpen" style="margin-top:8px">Otwórz Discord</button>
+        </div>
+      </div>
       <!-- SETTINGS TAB -->
       <div class="panel-section" id="sec-settings">
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText2">6 GB</b></div>
         <input type="range" id="ram2" min="2" max="16" value="6" aria-label="Pamięć RAM">
         <hr>
         <div class="field">
-          <label>Folder gry i logi</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="ghost" id="folder">Otwórz folder gry</button>
-            <button class="ghost" id="logs">Otwórz folder logów</button>
+          <label>Serwer (Dołącz do serwera)</label>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="serverHost" placeholder="play.example.com" style="flex:1">
+            <input type="text" id="serverPort" placeholder="25565" style="width:90px">
           </div>
         </div>
-        <hr>
         <div class="field">
-          <label>Naprawa</label>
-          <button class="ghost" id="repair" disabled>Napraw instalację</button>
-          <p class="hint">Ponownie pobiera paczkę modów i przywraca domyślne configi z paczki.</p>
+          <label>Rozdzielczość</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="resW" placeholder="1920" style="width:90px">
+            <span>×</span>
+            <input type="text" id="resH" placeholder="1080" style="width:90px">
+            <label class="toggle" style="margin:0;padding:6px 10px"><input type="checkbox" id="fullscreen"> Pełny ekran</label>
+          </div>
+        </div>
+        <div class="field">
+          <label>Dodatkowe argumenty JVM</label>
+          <input type="text" id="jvmArgs" placeholder="-XX:+UseG1GC">
+        </div>
+        <div class="field">
+          <label>Motyw</label>
+          <div class="theme-pills">
+            <button class="theme-pill active" data-theme="violet" title="Violet"></button>
+            <button class="theme-pill" data-theme="emerald" title="Emerald"></button>
+            <button class="theme-pill" data-theme="sunset" title="Sunset"></button>
+            <button class="theme-pill" data-theme="midnight" title="Midnight"></button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ghost main" id="saveSettings">Zapisz ustawienia</button>
+          <button class="ghost" id="folder">Folder gry</button>
+          <button class="ghost" id="logs">Logi</button>
+          <button class="ghost" id="repair" disabled>Napraw</button>
         </div>
         <hr>
         <p class="hint">Wersja launchera: <b id="verDetail">—</b><br>
-        Minecraft + NeoForge instalowane z oficjalnych serwerów Mojang / NeoForged.<br>
+        Minecraft + NeoForge z oficjalnych serwerów Mojang / NeoForged.<br>
         NOT AN OFFICIAL MINECRAFT PRODUCT.</p>
       </div>
     </section>
@@ -272,8 +331,13 @@ const api = () => window.pywebview.api;
 const state = {
   account: null, offline: false, offline_name: "Player",
   busy: true, progress: null, prefer_offline: false,
-  versions: null
+  versions: null, installed: false, running: false,
+  server_host: "", server_port: 25565, jvm_args: "",
+  resolution_w: 1920, resolution_h: 1080, fullscreen: false,
+  theme: "violet", friends: []
 };
+try { state.friends = JSON.parse(localStorage.getItem("twd_friends") || "[]"); } catch(e) {}
+const discordSaved = localStorage.getItem("twd_discord") || "";
 let shown = 0, onYes = null;
 
 /* tabs */
@@ -301,11 +365,21 @@ function render() {
   if (avImg) avImg.remove();
 
   $("account").textContent = signed ? "Wyloguj" : "Zaloguj";
-  $("play").textContent = state.busy ? "CZEKAJ..." :
-    (signed || offline) ? "GRAJ" : "ZAINSTALUJ";
-  $("play").classList.toggle("offline-btn", offline && !signed);
+  let playLabel = "ZAINSTALUJ";
+  if (state.busy) playLabel = "CZEKAJ...";
+  else if (state.running) playLabel = "TERMINUJ";
+  else if (state.installed && (signed || offline)) playLabel = "GRAJ";
+  else if (state.installed) playLabel = "ZAINSTALUJ"; // installed but not signed — still install/ready
+  else playLabel = "ZAINSTALUJ";
+  if (state.installed && (signed || offline) && !state.running && !state.busy) playLabel = "GRAJ";
+  $("play").textContent = playLabel;
+  $("play").classList.toggle("offline-btn", offline && !signed && !state.running);
+  $("play").classList.toggle("running", !!state.running);
+  if ($("join")) {
+    $("join").disabled = state.busy || state.running || !(signed || offline) || !state.server_host;
+  }
 
-  for (const id of ["account", "play", "repair", "offlineToggle", "offlineName", "btnCheckUpdates"]) {
+  for (const id of ["account", "play", "join", "repair", "offlineToggle", "offlineName", "btnCheckUpdates", "saveSettings"]) {
     const el = $(id);
     if (el) el.disabled = state.busy;
   }
@@ -386,6 +460,16 @@ window.ui = {
     if ("ram" in changes) setRam(changes.ram);
     if ("offline_name" in changes) state.offline_name = changes.offline_name;
     if ("prefer_offline" in changes) state.prefer_offline = changes.prefer_offline;
+    for (const k of ["installed","running","server_host","server_port","jvm_args","resolution_w","resolution_h","fullscreen","theme"]) {
+      if (k in changes) state[k] = changes[k];
+    }
+    if ("theme" in changes) applyTheme(changes.theme);
+    if ("server_host" in changes && $("serverHost")) $("serverHost").value = changes.server_host || "";
+    if ("server_port" in changes && $("serverPort")) $("serverPort").value = changes.server_port || 25565;
+    if ("jvm_args" in changes && $("jvmArgs")) $("jvmArgs").value = changes.jvm_args || "";
+    if ("resolution_w" in changes && $("resW")) $("resW").value = changes.resolution_w || 1920;
+    if ("resolution_h" in changes && $("resH")) $("resH").value = changes.resolution_h || 1080;
+    if ("fullscreen" in changes && $("fullscreen")) $("fullscreen").checked = !!changes.fullscreen;
     if ("versions" in changes) {
       state.versions = changes.versions;
       const v = changes.versions || {};
@@ -404,7 +488,27 @@ window.ui = {
   error(message) { dialog("Coś poszło nie tak", message); }
 };
 
-$("play").onclick = () => api().play(+$("ram").value, state.offline || state.prefer_offline);
+function applyTheme(name) {
+  document.body.classList.remove("theme-violet","theme-emerald","theme-sunset","theme-midnight");
+  document.body.classList.add("theme-" + (name || "violet"));
+  document.querySelectorAll(".theme-pill").forEach(p => p.classList.toggle("active", p.dataset.theme === name));
+}
+function renderFriends() {
+  const box = $("friendsList");
+  if (!box) return;
+  if (!state.friends.length) { box.textContent = "Brak zapisanych znajomych."; return; }
+  box.innerHTML = state.friends.map(n => `<div style="padding:4px 0;display:flex;justify-content:space-between"><span>${n}</span><button data-f="${n}" class="ghost" style="padding:2px 8px;font-size:11px">Usuń</button></div>`).join("");
+  box.querySelectorAll("button[data-f]").forEach(b => b.onclick = () => {
+    state.friends = state.friends.filter(x => x !== b.dataset.f);
+    localStorage.setItem("twd_friends", JSON.stringify(state.friends));
+    renderFriends();
+  });
+}
+$("play").onclick = () => {
+  if (state.running) { api().terminate_game(); return; }
+  api().play(+$("ram").value, state.offline || state.prefer_offline);
+};
+$("join").onclick = () => api().join_server(+$("ram").value);
 $("account").onclick = () => state.account && !state.offline ? api().logout() : api().login();
 $("folder").onclick = () => api().open_folder();
 $("logs").onclick = () => api().open_logs();
@@ -428,6 +532,41 @@ $("offlineName").onchange = e => {
 $("offlineName").onkeydown = e => {
   if (e.key === "Enter") e.target.blur();
 };
+
+$("saveSettings").onclick = () => {
+  api().save_settings({
+    ram_gb: +$("ram2").value,
+    server_host: $("serverHost").value,
+    server_port: $("serverPort").value,
+    jvm_args: $("jvmArgs").value,
+    resolution_w: $("resW").value,
+    resolution_h: $("resH").value,
+    fullscreen: $("fullscreen").checked,
+    theme: state.theme
+  });
+  state.server_host = $("serverHost").value.trim();
+  render();
+};
+document.querySelectorAll(".theme-pill").forEach(p => p.onclick = () => {
+  state.theme = p.dataset.theme;
+  applyTheme(state.theme);
+  api().save_settings({ theme: state.theme });
+});
+$("friendAdd").onclick = () => {
+  const n = ($("friendName").value || "").trim();
+  if (n.length < 3) return;
+  if (!state.friends.includes(n)) state.friends.push(n);
+  localStorage.setItem("twd_friends", JSON.stringify(state.friends));
+  $("friendName").value = "";
+  renderFriends();
+};
+$("discordOpen").onclick = () => {
+  const u = ($("discordInvite").value || discordSaved || "").trim();
+  if (u) { localStorage.setItem("twd_discord", u); window.open(u, "_blank"); }
+};
+if ($("discordInvite")) $("discordInvite").value = discordSaved;
+renderFriends();
+applyTheme(state.theme);
 $("btnCheckUpdates").onclick = () => api().check_updates();
 $("btnUpdateLauncher").onclick = () => dialog(
   "Zaktualizować launcher?",

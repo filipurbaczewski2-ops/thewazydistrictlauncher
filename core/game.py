@@ -67,14 +67,28 @@ def ensure_installed(pack: dict, game_dir: Path, status, progress) -> str:
     return version_id
 
 
-def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: dict, pack: dict):
+def is_installed(game_dir: Path, pack: dict | None = None) -> bool:
+    """True if Minecraft + NeoForge look present for this pack."""
+    build = check_neoforge((pack or {}).get("neoforge", NEOFORGE_VERSION))
+    neoforge = Neoforge()
+    version_id = neoforge.get_installed_version(MINECRAFT_VERSION, build)
+    marker = game_dir / "versions" / version_id / ".installed"
+    return marker.is_file()
+
+
+def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: dict, pack: dict,
+           server: str | None = None, port: int | None = None, extra_jvm: list | None = None,
+           resolution: tuple[int, int] | None = None, fullscreen: bool = False):
     """Launch Minecraft. session may be online (Microsoft) or offline (testing).
 
     Offline sessions (token missing / "0" or offline=True) start the game without
     a real access token. Perfect for testing the launcher and singleplayer.
     Online-mode multiplayer servers will reject offline sessions.
+
+    Optional server/port auto-joins a multiplayer server after the main menu.
     """
     is_offline = bool(session.get("offline") or session.get("token") in (None, "", "0"))
+    jvm = [f"-Xmx{ram_mb}M", "-Xms1024M"] + list(pack.get("jvm_args") or []) + list(extra_jvm or [])
     options = {
         "username": session["name"],
         "uuid": session["uuid"],
@@ -83,8 +97,18 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
         "launcherVersion": LAUNCHER_VERSION,
         "gameDirectory": str(game_dir),
         "executablePath": _java_for(version_id, game_dir),
-        "jvmArguments": [f"-Xmx{ram_mb}M", "-Xms1024M"] + pack.get("jvm_args", []),
+        "jvmArguments": jvm,
     }
+    if server:
+        options["server"] = server
+        if port:
+            options["port"] = int(port)
+    if resolution:
+        options["customResolution"] = True
+        options["resolutionWidth"] = str(resolution[0])
+        options["resolutionHeight"] = str(resolution[1])
+    if fullscreen:
+        options["fullscreen"] = True
     args = command.get_minecraft_command(version_id, str(game_dir), options)
     log_path = game_dir / "launcher-game.log"
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
