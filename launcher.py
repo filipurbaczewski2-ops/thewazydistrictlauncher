@@ -540,7 +540,7 @@ def main():
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
         width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
-        frameless=True, easy_drag=True, text_select=False, shadow=True)
+        frameless=True, easy_drag=False, text_select=False, shadow=True)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:

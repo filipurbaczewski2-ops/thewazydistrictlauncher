@@ -418,8 +418,13 @@ function render() {
   if ($("btnUpdateLauncher")) $("btnUpdateLauncher").disabled = state.busy || !v.can_update_launcher;
   $("bar").classList.toggle("wait", state.busy && state.progress === null);
 
-  if ($("offlineName")) $("offlineName").value = state.offline_name || "Player";
-  if ($("offlineToggle")) $("offlineToggle").checked = offline || state.prefer_offline;
+  // Don't overwrite fields the user is currently editing
+  if ($("offlineName") && document.activeElement !== $("offlineName")) {
+    $("offlineName").value = state.offline_name || "Player";
+  }
+  if ($("offlineToggle") && document.activeElement !== $("offlineToggle")) {
+    $("offlineToggle").checked = !!(offline || state.prefer_offline);
+  }
   if ($("skinName")) $("skinName").textContent = state.account || state.offline_name || "—";
   if ($("modeBadge")) {
     $("modeBadge").textContent = signed ? "Online" : offline ? "Offline" : "Brak konta";
@@ -540,16 +545,34 @@ on("dNo", closeDialog);
 on("dYes", () => { closeDialog(); if (onYes) onYes(); });
 addEventListener("keydown", e => { if (e.key === "Escape") closeDialog(); });
 
-if ($("offlineToggle")) $("offlineToggle").onchange = e => { const a = api(); if (a) a.enable_offline(e.target.checked); };
+if ($("offlineToggle")) $("offlineToggle").onchange = e => {
+  const enabled = !!e.target.checked;
+  state.prefer_offline = enabled;
+  state.offline = enabled;
+  if (enabled) {
+    state.account = state.offline_name || "Player";
+  } else if (!state.account || state.offline) {
+    // cleared offline; online session may still exist after refresh from python
+    state.account = null;
+  }
+  render();
+  const a = api(); if (a) a.enable_offline(enabled);
+};
 if ($("offlineName")) {
-  $("offlineName").onchange = e => {
+  const commitName = () => {
+    const raw = $("offlineName").value;
     const a = api(); if (!a) return;
-    Promise.resolve(a.set_offline_name(e.target.value)).then(clean => {
-      state.offline_name = clean;
-      $("offlineName").value = clean;
-      render();
+    Promise.resolve(a.set_offline_name(raw)).then(clean => {
+      if (clean) {
+        state.offline_name = clean;
+        if (state.offline) state.account = clean;
+        if (document.activeElement !== $("offlineName")) $("offlineName").value = clean;
+        render();
+      }
     }).catch(() => {});
   };
+  $("offlineName").addEventListener("change", commitName);
+  $("offlineName").addEventListener("blur", commitName);
   $("offlineName").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
 }
 
