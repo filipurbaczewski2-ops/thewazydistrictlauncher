@@ -9,6 +9,7 @@ import webbrowser
 import requests
 
 from core import game, modpack, updater
+from core.discord_rpc import DiscordRPC
 from core.auth import Auth
 from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, LauncherError, data_dir,
                          fetch_manifest, load_config, offline_uuid, read_json, resource_dir,
@@ -49,6 +50,7 @@ class Api:
         self._last_progress = 0.0
         self._game_proc = None        # running Minecraft process
         self._watch_stop = threading.Event()
+        self._rpc = DiscordRPC(self._config.get("discord_client_id"))
 
     # ---------- messages to the interface ----------
     def _js(self, function: str, value) -> None:
@@ -121,6 +123,10 @@ class Api:
         )
         if not self._started:
             self._started = True
+            try:
+                self._rpc.connect()
+            except Exception:
+                logging.exception("discord rpc")
             self._run(self._startup)
             threading.Thread(target=self._watch_game, daemon=True).start()
 
@@ -205,16 +211,12 @@ class Api:
         if not self._window:
             return
         try:
-            # pywebview 4+/5+/6: restore/maximize
-            if getattr(self._window, "maximized", False):
-                self._window.restore()
-            else:
-                self._window.maximize()
+            self._window.maximize()
         except Exception:
             try:
-                self._window.toggle_fullscreen()
+                self._window.restore()
             except Exception:
-                pass
+                logging.debug("maximize/restore not supported", exc_info=True)
 
     def close_window(self):
         if self._window:
@@ -288,6 +290,10 @@ class Api:
             logging.warning("terminate: %s", exc)
         self._game_proc = None
         self._update(running=False)
+        try:
+            self._rpc.set_launcher()
+        except Exception:
+            pass
         self._status("Minecraft został zamknięty.")
 
 
@@ -428,8 +434,15 @@ class Api:
 
     def _watch_game(self):
         """Poll the game process so the UI can switch GRAJ ↔ TERMINUJ."""
+        was_running = False
         while not self._watch_stop.is_set():
             running = self._is_running()
+            if was_running and not running:
+                try:
+                    self._rpc.set_launcher()
+                except Exception:
+                    pass
+            was_running = running
             self._update(running=running, installed=self._is_installed())
             time.sleep(1.5)
 
@@ -478,6 +491,11 @@ class Api:
         )
         self._game_proc = proc
         self._update(running=True)
+        try:
+            host = (self._settings.get("server_host") or "").strip() if join else ""
+            self._rpc.set_playing((session or {}).get("name"), host or None)
+        except Exception:
+            pass
         self._status("Minecraft działa. Miłej gry!")
         try:
             self._window.minimize()
@@ -493,7 +511,7 @@ def main():
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
         width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
-        frameless=True, easy_drag=False, text_select=False)
+        frameless=True, easy_drag=False, text_select=False, shadow=True)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:

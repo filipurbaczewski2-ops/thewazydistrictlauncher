@@ -347,8 +347,10 @@ body.paused *{animation-play-state:paused!important}
 <div class="intro"><img src="logo.png" alt=""></div>
 
 <script>
+
 const $ = id => document.getElementById(id);
-const api = () => window.pywebview.api;
+const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+const api = () => window.pywebview && window.pywebview.api;
 const state = {
   account: null, offline: false, offline_name: "Player",
   busy: true, progress: null, prefer_offline: false,
@@ -359,15 +361,21 @@ const state = {
 };
 let shown = 0, onYes = null;
 
-/* tabs */
 document.querySelectorAll(".tab").forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
     document.querySelectorAll(".panel-section").forEach(s => s.classList.remove("active"));
     btn.classList.add("active");
-    $("sec-" + btn.dataset.tab).classList.add("active");
+    const sec = $("sec-" + btn.dataset.tab);
+    if (sec) sec.classList.add("active");
   };
 });
+
+function applyTheme(name) {
+  document.body.classList.remove("theme-violet","theme-emerald","theme-sunset","theme-midnight");
+  document.body.classList.add("theme-" + (name || "violet"));
+  document.querySelectorAll(".theme-pill").forEach(p => p.classList.toggle("active", p.dataset.theme === name));
+}
 
 function render() {
   const signed = !!state.account && !state.offline;
@@ -379,18 +387,16 @@ function render() {
   $("name").textContent = state.account || "Nie zalogowano";
   $("hello").textContent = signed ? "Zalogowano jako" : offline ? "Tryb offline" : "Konto Microsoft";
   $("avatar").textContent = state.account ? state.account[0].toUpperCase() : "?";
-  // clear avatar image when no skin
   const avImg = $("avatar").querySelector("img");
   if (avImg) avImg.remove();
 
   $("account").textContent = signed ? "Wyloguj" : "Zaloguj";
+
   let playLabel = "ZAINSTALUJ";
   if (state.busy) playLabel = "CZEKAJ...";
   else if (state.running) playLabel = "TERMINUJ";
   else if (state.installed && (signed || offline)) playLabel = "GRAJ";
-  else if (state.installed) playLabel = "ZAINSTALUJ"; // installed but not signed — still install/ready
   else playLabel = "ZAINSTALUJ";
-  if (state.installed && (signed || offline) && !state.running && !state.busy) playLabel = "GRAJ";
   $("play").textContent = playLabel;
   $("play").classList.toggle("offline-btn", offline && !signed && !state.running);
   $("play").classList.toggle("running", !!state.running);
@@ -406,21 +412,21 @@ function render() {
   if ($("btnUpdateLauncher")) $("btnUpdateLauncher").disabled = state.busy || !v.can_update_launcher;
   $("bar").classList.toggle("wait", state.busy && state.progress === null);
 
-  // skins tab
-  $("offlineName").value = state.offline_name || "Player";
-  $("offlineToggle").checked = offline || state.prefer_offline;
-  $("skinName").textContent = state.account || state.offline_name || "—";
-  $("modeBadge").textContent = signed ? "Online" : offline ? "Offline" : "Brak konta";
-  $("modeBadge").className = "badge" + (signed ? " green" : "");
+  if ($("offlineName")) $("offlineName").value = state.offline_name || "Player";
+  if ($("offlineToggle")) $("offlineToggle").checked = offline || state.prefer_offline;
+  if ($("skinName")) $("skinName").textContent = state.account || state.offline_name || "—";
+  if ($("modeBadge")) {
+    $("modeBadge").textContent = signed ? "Online" : offline ? "Offline" : "Brak konta";
+    $("modeBadge").className = "badge" + (signed ? " green" : "");
+  }
 
   if (signed) {
-    $("skinHint").textContent = "Oficjalna skórka z konta Microsoft. Zmień ją na minecraft.net lub w launcherze oficjalnym.";
-    // skin preview via Crafatar
-    const url = "https://crafatar.com/renders/body/" + encodeURIComponent(state.account) + "?overlay&scale=6";
-    $("skinImg").src = url;
-    $("skinImg").style.display = "block";
-    $("skinPlaceholder").style.display = "none";
-    // also try to put head on avatar
+    if ($("skinHint")) $("skinHint").textContent = "Oficjalna skórka z konta Microsoft. Zmień ją na minecraft.net lub w launcherze oficjalnym.";
+    if ($("skinImg")) {
+      $("skinImg").src = "https://crafatar.com/renders/body/" + encodeURIComponent(state.account) + "?overlay&scale=6";
+      $("skinImg").style.display = "block";
+    }
+    if ($("skinPlaceholder")) $("skinPlaceholder").style.display = "none";
     const head = document.createElement("img");
     head.src = "https://crafatar.com/avatars/" + encodeURIComponent(state.account) + "?overlay&size=48";
     head.alt = "";
@@ -428,31 +434,33 @@ function render() {
     $("avatar").textContent = "";
     $("avatar").appendChild(head);
   } else {
-    $("skinHint").textContent = offline
+    if ($("skinHint")) $("skinHint").textContent = offline
       ? "Tryb offline aktywny. Nazwa gracza jest używana tylko lokalnie. Serwery online-mode odrzucą tę sesję."
       : "Zaloguj się kontem Microsoft, aby zobaczyć skórkę, albo włącz tryb offline do testów.";
-    $("skinImg").style.display = "none";
-    $("skinPlaceholder").style.display = "block";
-    $("skinPlaceholder").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
+    if ($("skinImg")) $("skinImg").style.display = "none";
+    if ($("skinPlaceholder")) {
+      $("skinPlaceholder").style.display = "block";
+      $("skinPlaceholder").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
+    }
   }
 }
 
 function setStatus(text) {
   const el = $("status");
-  if (el.dataset.next === text) return;
+  if (!el || el.dataset.next === text) return;
   el.dataset.next = text;
   el.classList.add("swap");
   setTimeout(() => { el.textContent = el.dataset.next; el.classList.remove("swap"); }, 180);
 }
 
 function setRam(gb) {
-  $("ram").value = gb;
-  $("ram2").value = gb;
-  $("ramText").textContent = gb + " GB";
-  $("ramText2").textContent = gb + " GB";
+  if ($("ram")) $("ram").value = gb;
+  if ($("ram2")) $("ram2").value = gb;
+  if ($("ramText")) $("ramText").textContent = gb + " GB";
+  if ($("ramText2")) $("ramText2").textContent = gb + " GB";
   const fill = ((gb - 2) / 14 * 100) + "%";
-  $("ram").style.setProperty("--fill", fill);
-  $("ram2").style.setProperty("--fill", fill);
+  if ($("ram")) $("ram").style.setProperty("--fill", fill);
+  if ($("ram2")) $("ram2").style.setProperty("--fill", fill);
 }
 
 function dialog(title, text, yes) {
@@ -470,11 +478,11 @@ window.ui = {
   update(changes) {
     Object.assign(state, changes);
     if ("status" in changes) setStatus(changes.status);
-    if ("pack" in changes) $("pack").textContent = changes.pack;
+    if ("pack" in changes && $("pack")) $("pack").textContent = changes.pack;
     if ("title" in changes) document.title = changes.title;
     if ("version" in changes) {
-      $("version").textContent = "Wersja " + changes.version;
-      $("verDetail").textContent = changes.version;
+      if ($("version")) $("version").textContent = "Wersja " + changes.version;
+      if ($("verDetail")) $("verDetail").textContent = changes.version;
     }
     if ("ram" in changes) setRam(changes.ram);
     if ("offline_name" in changes) state.offline_name = changes.offline_name;
@@ -492,13 +500,13 @@ window.ui = {
     if ("versions" in changes) {
       state.versions = changes.versions;
       const v = changes.versions || {};
-      $("verLocal").textContent = v.local_launcher || "—";
-      $("verRemote").textContent = v.remote_launcher || "brak danych";
+      if ($("verLocal")) $("verLocal").textContent = v.local_launcher || "—";
+      if ($("verRemote")) $("verRemote").textContent = v.remote_launcher || "brak danych";
       const pack = v.pack || {};
-      $("verPack").textContent = pack.version ? `${pack.name || "Paczka"} ${pack.version}` : "—";
-      $("verNeo").textContent = pack.neoforge || "—";
-      $("btnUpdateLauncher").disabled = !v.can_update_launcher || state.busy;
-      $("updateHint").textContent = v.can_update_launcher
+      if ($("verPack")) $("verPack").textContent = pack.version ? `${pack.name || "Paczka"} ${pack.version}` : "—";
+      if ($("verNeo")) $("verNeo").textContent = pack.neoforge || "—";
+      if ($("btnUpdateLauncher")) $("btnUpdateLauncher").disabled = !v.can_update_launcher || state.busy;
+      if ($("updateHint")) $("updateHint").textContent = v.can_update_launcher
         ? `Dostępna aktualizacja launchera: ${v.remote_launcher}. Kliknij „Aktualizuj launcher”.`
         : "Launcher sprawdza GitHub Releases (latest) przy starcie i aktualizuje się automatycznie.";
     }
@@ -507,49 +515,41 @@ window.ui = {
   error(message) { dialog("Coś poszło nie tak", message); }
 };
 
-function applyTheme(name) {
-  document.body.classList.remove("theme-violet","theme-emerald","theme-sunset","theme-midnight");
-  document.body.classList.add("theme-" + (name || "violet"));
-  document.querySelectorAll(".theme-pill").forEach(p => p.classList.toggle("active", p.dataset.theme === name));
-}
-  box.innerHTML = state.friends.map(n => `<div style="padding:4px 0;display:flex;justify-content:space-between"><span>${n}</span><button data-f="${n}" class="ghost" style="padding:2px 8px;font-size:11px">Usuń</button></div>`).join("");
-  box.querySelectorAll("button[data-f]").forEach(b => b.onclick = () => {
-    state.friends = state.friends.filter(x => x !== b.dataset.f);
-    localStorage.setItem("twd_friends", JSON.stringify(state.friends));
-    renderFriends();
-  });
-}
-$("play").onclick = () => {
-  if (state.running) { api().terminate_game(); return; }
-  api().play(+$("ram").value, state.offline || state.prefer_offline);
-};
-$("join").onclick = () => api().join_server(+$("ram").value);
-$("account").onclick = () => state.account && !state.offline ? api().logout() : api().login();
-$("folder").onclick = () => api().open_folder();
-$("logs").onclick = () => api().open_logs();
-$("repair").onclick = () => dialog("Naprawić instalację?", "Paczka modów zostanie zainstalowana od nowa, a jej ustawienia wrócą do domyślnych.", () => api().repair());
-$("ram").oninput = e => setRam(+e.target.value);
-$("ram2").oninput = e => setRam(+e.target.value);
-$("dNo").onclick = closeDialog;
-$("dYes").onclick = () => { closeDialog(); if (onYes) onYes(); };
+on("play", () => {
+  const a = api(); if (!a) return;
+  if (state.running) { a.terminate_game(); return; }
+  a.play(+$("ram").value, state.offline || state.prefer_offline);
+});
+on("join", () => { const a = api(); if (a) a.join_server(+$("ram").value); });
+on("account", () => {
+  const a = api(); if (!a) return;
+  state.account && !state.offline ? a.logout() : a.login();
+});
+on("folder", () => { const a = api(); if (a) a.open_folder(); });
+on("logs", () => { const a = api(); if (a) a.open_logs(); });
+on("repair", () => dialog("Naprawić instalację?", "Paczka modów zostanie zainstalowana od nowa, a jej ustawienia wrócą do domyślnych.", () => { const a = api(); if (a) a.repair(); }));
+if ($("ram")) $("ram").oninput = e => setRam(+e.target.value);
+if ($("ram2")) $("ram2").oninput = e => setRam(+e.target.value);
+on("dNo", closeDialog);
+on("dYes", () => { closeDialog(); if (onYes) onYes(); });
 addEventListener("keydown", e => { if (e.key === "Escape") closeDialog(); });
 
-$("offlineToggle").onchange = e => {
-  api().enable_offline(e.target.checked);
-};
-$("offlineName").onchange = e => {
-  api().set_offline_name(e.target.value).then(clean => {
-    state.offline_name = clean;
-    $("offlineName").value = clean;
-    render();
-  }).catch(() => {});
-};
-$("offlineName").onkeydown = e => {
-  if (e.key === "Enter") e.target.blur();
-};
+if ($("offlineToggle")) $("offlineToggle").onchange = e => { const a = api(); if (a) a.enable_offline(e.target.checked); };
+if ($("offlineName")) {
+  $("offlineName").onchange = e => {
+    const a = api(); if (!a) return;
+    Promise.resolve(a.set_offline_name(e.target.value)).then(clean => {
+      state.offline_name = clean;
+      $("offlineName").value = clean;
+      render();
+    }).catch(() => {});
+  };
+  $("offlineName").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+}
 
-$("saveSettings").onclick = () => {
-  api().save_settings({
+on("saveSettings", () => {
+  const a = api(); if (!a) return;
+  a.save_settings({
     ram_gb: +$("ram2").value,
     server_host: $("serverHost").value,
     server_port: $("serverPort").value,
@@ -559,29 +559,30 @@ $("saveSettings").onclick = () => {
     fullscreen: $("fullscreen").checked,
     theme: state.theme
   });
-  state.server_host = $("serverHost").value.trim();
+  state.server_host = ($("serverHost").value || "").trim();
   render();
-};
+});
 document.querySelectorAll(".theme-pill").forEach(p => p.onclick = () => {
   state.theme = p.dataset.theme;
   applyTheme(state.theme);
-  api().save_settings({ theme: state.theme });
+  const a = api(); if (a) a.save_settings({ theme: state.theme });
 });
-applyTheme(state.theme);
-$("btnCheckUpdates").onclick = () => api().check_updates();
-$("btnUpdateLauncher").onclick = () => dialog(
+on("btnCheckUpdates", () => { const a = api(); if (a) a.check_updates(); });
+on("btnUpdateLauncher", () => dialog(
   "Zaktualizować launcher?",
   "Pobrana zostanie nowa wersja Launcher.exe z GitHub Releases i launcher uruchomi się ponownie.",
-  () => api().apply_launcher_update()
-);
+  () => { const a = api(); if (a) a.apply_launcher_update(); }
+));
+on("winMin", () => { const a = api(); if (a) a.minimize_window(); });
+on("winMax", () => { const a = api(); if (a) a.toggle_maximize(); });
+on("winClose", () => { const a = api(); if (a) a.close_window(); });
 
-/* subtle 3D tilt of the logo */
 addEventListener("pointermove", e => {
+  const t = $("tilt"); if (!t) return;
   const x = e.clientX / innerWidth - .5, y = e.clientY / innerHeight - .5;
-  $("tilt").style.transform = `rotateY(${x * 12}deg) rotateX(${-y * 10}deg)`;
+  t.style.transform = `rotateY(${x * 12}deg) rotateX(${-y * 10}deg)`;
 });
 
-/* floating blocks + smooth progress */
 const canvas = $("dust"), ctx = canvas.getContext("2d");
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const colors = ["#ffd36b", "#ff6fae", "#7cf0ff", "#9d6bff"];
@@ -607,25 +608,22 @@ function frame(now) {
     ctx.fillRect(-b.s / 2, -b.s / 2, b.s, b.s);
     ctx.restore();
   }
-  if (state.progress === null) { shown = 0; $("percent").textContent = ""; $("fill").style.transform = ""; }
+  if (state.progress === null) { shown = 0; if ($("percent")) $("percent").textContent = ""; if ($("fill")) $("fill").style.transform = ""; }
   else {
     if (state.progress < shown) shown = 0;
     shown += (state.progress - shown) * Math.min(dt * 9, 1);
-    $("fill").style.transform = `scaleX(${shown})`;
-    $("percent").textContent = Math.round(shown * 100) + "%";
+    if ($("fill")) $("fill").style.transform = `scaleX(${shown})`;
+    if ($("percent")) $("percent").textContent = Math.round(shown * 100) + "%";
   }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 document.addEventListener("visibilitychange", () => document.body.classList.toggle("paused", document.hidden));
 
-setRam(6); render();
-setTimeout(() => document.body.classList.add("live"), 1200);
+setRam(6); render(); applyTheme(state.theme);
+setTimeout(() => document.body.classList.add("live"), 900);
+addEventListener("pywebviewready", () => { const a = api(); if (a) a.ready(); });
 
-$("winMin").onclick = () => api().minimize_window();
-$("winMax").onclick = () => api().toggle_maximize();
-$("winClose").onclick = () => api().close_window();
-addEventListener("pywebviewready", () => api().ready());
 </script>
 </body>
 </html>
