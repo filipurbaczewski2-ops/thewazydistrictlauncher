@@ -1,15 +1,21 @@
-"""Self-update for the packaged .exe."""
+"""Self-update for the packaged .exe (from the launcher-latest GitHub Release)."""
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import requests
+
 from .common import LAUNCHER_VERSION, download
+
+# Dedicated release tag produced by .github/workflows/build.yml (not the modpack tag)
+LAUNCHER_RELEASE_TAG = "launcher-latest"
+DEFAULT_REPO = "filipurbaczewski2-ops/thewazydistrictlauncher"
 
 
 def _parse(version: str) -> tuple:
     parts = []
-    for part in version.split("."):
+    for part in (version or "").split("."):
         try:
             parts.append(int(part))
         except ValueError:
@@ -26,13 +32,78 @@ def cleanup() -> None:
         try:
             Path(sys.executable + ".old").unlink(missing_ok=True)
         except OSError:
-            pass  # old process still closing; removed next time
+            pass
+
+
+def _repo_from_config(config: dict | None) -> str:
+    if not config:
+        return DEFAULT_REPO
+    # Allow override: "github_repo": "owner/name"
+    repo = (config.get("github_repo") or "").strip()
+    if repo:
+        return repo
+    # Infer from manifest_url if present
+    url = config.get("manifest_url") or ""
+    if "github.com/" in url:
+        try:
+            part = url.split("github.com/")[1]
+            owner, name, *_ = part.split("/")
+            return f"{owner}/{name}"
+        except Exception:
+            pass
+    return DEFAULT_REPO
+
+
+def fetch_launcher_manifest(config: dict | None = None, timeout: int = 15) -> dict | None:
+    """Download launcher-manifest.json from the launcher-latest release."""
+    repo = _repo_from_config(config)
+    urls = [
+        f"https://github.com/{repo}/releases/download/{LAUNCHER_RELEASE_TAG}/launcher-manifest.json",
+        f"https://github.com/{repo}/releases/latest/download/launcher-manifest.json",
+    ]
+    headers = {"User-Agent": f"TWD-Launcher/{LAUNCHER_VERSION}", "Accept": "application/json"}
+    for url in urls:
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout)
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            if isinstance(data, dict) and data.get("version") and data.get("url"):
+                return data
+        except Exception:
+            continue
+    # Fallback: GitHub API for the release assets
+    try:
+        api = f"https://api.github.com/repos/{repo}/releases/tags/{LAUNCHER_RELEASE_TAG}"
+        r = requests.get(api, headers={**headers, "Accept": "application/vnd.github+json"}, timeout=timeout)
+        if r.status_code == 200:
+            assets = {a["name"]: a for a in r.json().get("assets") or []}
+            meta = assets.get("launcher-manifest.json")
+            exe = assets.get("Launcher.exe")
+            if meta:
+                m = requests.get(meta["browser_download_url"], headers=headers, timeout=timeout)
+                if m.status_code == 200:
+                    data = m.json()
+                    if data.get("version"):
+                        if not data.get("url") and exe:
+                            data["url"] = exe["browser_download_url"]
+                        return data
+            if exe:
+                # Version unknown — use release name / updated_at marker
+                return {
+                    "version": None,
+                    "url": exe["browser_download_url"],
+                    "sha256": None,
+                }
+    except Exception:
+        pass
+    return None
 
 
 def apply_update(info: dict, exe: Path, progress=None) -> None:
     """Swap in the new exe. Windows lets a running exe be renamed, but not overwritten."""
     new, old = Path(f"{exe}.new"), Path(f"{exe}.old")
-    download(info["url"], new, info["sha256"], progress)
+    download(info["url"], new, info.get("sha256"), progress)
     old.unlink(missing_ok=True)
     os.replace(exe, old)
     try:
@@ -42,12 +113,14 @@ def apply_update(info: dict, exe: Path, progress=None) -> None:
         raise
 
 
-def update_and_restart(manifest: dict, progress=None) -> bool:
+def update_and_restart(info: dict, progress=None) -> bool:
     """Returns True if a new launcher was started and this one should exit."""
-    info = manifest.get("launcher")
     if not info or sys.platform != "win32" or not getattr(sys, "frozen", False):
         return False
-    if not is_newer(info["version"]):
+    ver = info.get("version")
+    if ver and not is_newer(ver):
+        return False
+    if not info.get("url"):
         return False
     exe = Path(sys.executable)
     apply_update(info, exe, progress)
@@ -55,26 +128,37 @@ def update_and_restart(manifest: dict, progress=None) -> bool:
     return True
 
 
-def launcher_update_info(manifest: dict | None) -> dict:
-    """Return structured info about launcher + pack versions for the UI."""
+def launcher_update_info(pack_manifest: dict | None = None, config: dict | None = None) -> dict:
+    """Return structured info about launcher + pack versions for the UI.
+
+    Launcher version is resolved from the dedicated ``launcher-latest`` GitHub
+    Release (published by Actions), not from the modpack release.
+    """
     local = LAUNCHER_VERSION
     remote_launcher = None
-    remote_pack = None
     can_update_launcher = False
-    if manifest:
-        info = manifest.get("launcher") or {}
-        remote_launcher = info.get("version")
+    launcher_info = None
+
+    remote = fetch_launcher_manifest(config)
+    if remote:
+        launcher_info = remote
+        remote_launcher = remote.get("version")
         if remote_launcher:
             can_update_launcher = is_newer(remote_launcher)
-        pack = manifest.get("pack") or {}
+
+    remote_pack = None
+    if pack_manifest:
+        pack = pack_manifest.get("pack") or {}
         remote_pack = {
             "name": pack.get("name"),
             "version": pack.get("version"),
             "neoforge": pack.get("neoforge"),
         }
+
     return {
         "local_launcher": local,
-        "remote_launcher": remote_launcher,
+        "remote_launcher": remote_launcher or ("brak danych" if not remote else "dostępny"),
         "can_update_launcher": can_update_launcher,
+        "launcher_info": launcher_info,
         "pack": remote_pack,
     }

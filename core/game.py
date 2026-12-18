@@ -297,6 +297,26 @@ def find_minecraft_window(pid: int | None = None):
     return found[0] if found else None
 
 
+def hide_window(hwnd) -> None:
+    if sys.platform != "win32" or not hwnd:
+        return
+    import ctypes
+    try:
+        ctypes.windll.user32.ShowWindow(int(hwnd), 0)  # SW_HIDE
+    except Exception:
+        pass
+
+
+def show_window(hwnd) -> None:
+    if sys.platform != "win32" or not hwnd:
+        return
+    import ctypes
+    try:
+        ctypes.windll.user32.ShowWindow(int(hwnd), 9)  # SW_RESTORE
+    except Exception:
+        pass
+
+
 def focus_window(hwnd) -> None:
     if sys.platform != "win32" or not hwnd:
         return

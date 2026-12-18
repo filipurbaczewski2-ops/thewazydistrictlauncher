@@ -81,8 +81,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 
 
 /* cinematic mode */
-.cinema{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:#05010f;color:#fff;overflow:hidden}
-.cinema.open{display:grid}
+.cinema{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#05010f;color:#fff;overflow:hidden;
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity .7s var(--ease),visibility .7s}
+.cinema.open{opacity:1;visibility:visible;pointer-events:auto}
+.cinema.leaving{opacity:0}
 .cinema-bg{position:absolute;inset:0;background:
   radial-gradient(ellipse 80% 60% at 50% 120%,rgba(91,40,196,.55),transparent 60%),
   radial-gradient(ellipse 60% 50% at 20% 20%,rgba(255,111,174,.25),transparent 50%),
@@ -101,8 +103,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
   filter:drop-shadow(0 12px 40px rgba(255,111,174,.35));line-height:1}
 .cinema-sub{margin-top:10px;font-size:12px;letter-spacing:.35em;text-transform:uppercase;color:var(--dim);
   animation:cinemaIn .8s var(--ease) .15s both}
-.cinema-stage{margin-top:28px;font-size:15px;font-weight:600;min-height:1.4em;animation:cinemaIn .5s var(--ease)}
-.cinema-detail{margin-top:8px;font-size:13px;color:var(--dim);min-height:1.3em}
+.cinema-stage{margin-top:28px;font-size:15px;font-weight:600;min-height:1.4em;transition:opacity .35s,transform .35s var(--ease)}
+.cinema-detail{margin-top:8px;font-size:13px;color:var(--dim);min-height:1.3em;transition:opacity .35s}
 .cinema-bar{margin:22px auto 0;width:min(360px,70vw);height:4px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
 .cinema-fill{height:100%;width:30%;border-radius:99px;background:linear-gradient(90deg,var(--pink),var(--cyan),var(--sun));
   background-size:200% 100%;animation:cinemaLoad 1.4s ease-in-out infinite}
@@ -118,6 +120,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .join.cinema-btn{margin-top:8px;background:linear-gradient(135deg,rgba(91,40,196,.5),rgba(255,111,174,.35));
   border:1px solid rgba(255,255,255,.2);letter-spacing:.12em}
 
+.resize-grip{position:fixed;right:0;bottom:0;width:18px;height:18px;z-index:30;cursor:nwse-resize;
+  -webkit-app-region:no-drag;app-region:no-drag;
+  background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.25) 50%)}
 /* layout */
 .app{position:relative;height:100%;display:grid;grid-template-rows:auto 1fr auto;padding:12px 28px 10px;gap:10px;min-height:0;overflow:hidden}
 header{display:flex;align-items:center;justify-content:space-between;gap:16px}
@@ -418,6 +423,7 @@ body.paused *{animation-play-state:paused!important}
 </div>
 
 
+<div class="resize-grip" id="resizeGrip" title="Zmień rozmiar"></div>
 <div class="cinema" id="cinema" aria-hidden="true">
   <div class="cinema-bg"></div>
   <div class="cinema-ring"></div>
@@ -482,20 +488,39 @@ const CINEMA_ORDER = ["boot","assets","mods","launch","wait_window","handoff"];
 function setCinema(open, stage, detail) {
   const el = $("cinema");
   if (!el) return;
-  el.classList.toggle("open", !!open);
-  el.setAttribute("aria-hidden", open ? "false" : "true");
-  if (stage && $("cinemaStage")) $("cinemaStage").textContent = CINEMA_LABELS[stage] || stage;
-  if (detail != null && $("cinemaDetail")) $("cinemaDetail").textContent = detail || "—";
+  if (open) {
+    el.classList.remove("leaving");
+    el.classList.add("open");
+    el.setAttribute("aria-hidden", "false");
+    const a = api(); if (a && a.set_fullscreen_launcher) a.set_fullscreen_launcher(true);
+  } else if (el.classList.contains("open")) {
+    el.classList.add("leaving");
+    setTimeout(() => {
+      el.classList.remove("open", "leaving");
+      el.setAttribute("aria-hidden", "true");
+    }, 700);
+  }
+  const st = $("cinemaStage"), dt = $("cinemaDetail");
+  if (stage && st) {
+    st.style.opacity = "0";
+    st.style.transform = "translateY(8px)";
+    setTimeout(() => {
+      st.textContent = CINEMA_LABELS[stage] || stage;
+      st.style.opacity = "1";
+      st.style.transform = "none";
+    }, 180);
+  }
+  if (detail != null && dt) {
+    dt.style.opacity = "0";
+    setTimeout(() => { dt.textContent = detail || "—"; dt.style.opacity = "1"; }, 180);
+  }
   const idx = CINEMA_ORDER.indexOf(stage);
-  document.querySelectorAll(".cinema-step").forEach((dot, i) => {
+  document.querySelectorAll(".cinema-step").forEach((dot) => {
     const s = dot.dataset.s;
     const si = CINEMA_ORDER.indexOf(s);
     dot.classList.toggle("on", s === stage);
     dot.classList.toggle("done", idx >= 0 && si >= 0 && si < idx);
   });
-  if (open) {
-    const a = api(); if (a && a.set_fullscreen_launcher) a.set_fullscreen_launcher(true);
-  }
 }
 
 
@@ -670,7 +695,7 @@ window.ui = {
       if ($("btnUpdateLauncher")) $("btnUpdateLauncher").disabled = !v.can_update_launcher || state.busy;
       if ($("updateHint")) $("updateHint").textContent = v.can_update_launcher
         ? `Dostępna aktualizacja launchera: ${v.remote_launcher}. Kliknij „Aktualizuj launcher”.`
-        : "Launcher sprawdza GitHub Releases (latest) przy starcie i aktualizuje się automatycznie.";
+        : "Launcher sprawdza release <b>launcher-latest</b> (budowany przez GitHub Actions). Paczka modów jest na osobnych tagach (np. v0.7).";
     }
     render();
   },
@@ -686,6 +711,12 @@ on("cinemaPlay", () => {
   const a = api(); if (!a) return;
   setCinema(true, "boot", "Inicjalizacja trybu kinowego...");
   a.cinematic_play(+$("ram").value, state.offline || state.prefer_offline, false);
+});
+const grip = $("resizeGrip");
+if (grip) grip.addEventListener("mousedown", e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const a = api(); if (a && a.start_resize) a.start_resize();
 });
 on("cinemaSkip", () => {
   setCinema(false);

@@ -277,6 +277,23 @@ class Api:
                 continue
         return None
 
+    def start_resize(self):
+        """Begin native resize from bottom-right (Windows)."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            hwnd = self._hwnd()
+            if not hwnd:
+                return
+            user32.ReleaseCapture()
+            # WM_NCLBUTTONDOWN = 0x00A1, HTBOTTOMRIGHT = 17
+            user32.SendMessageW(wintypes.HWND(hwnd), 0x00A1, 17, 0)
+        except Exception:
+            logging.debug("start_resize failed", exc_info=True)
+
     def start_drag(self):
         """Begin a native window drag (Windows). Called from the titlebar."""
         if sys.platform != "win32":
@@ -408,6 +425,7 @@ class Api:
 
     def _cinematic_play(self, ram_mb, offline=False, join=False):
         self._update(cinematic=True, cinematic_stage="boot", cinematic_detail="Inicjalizacja...")
+        time.sleep(0.35)
         original_status = self._status
 
         def cstatus(msg):
@@ -428,38 +446,65 @@ class Api:
         finally:
             self._status = original_status
 
-        self._update(cinematic_stage="wait_window", cinematic_detail="Oczekiwanie na okno Minecraft...")
+        # Hide the game window as soon as it appears so it doesn't flash on screen
+        self._update(cinematic_stage="wait_window", cinematic_detail="Przygotowanie okna gry (ukryte)...")
         hwnd = None
+        hidden = set()
         pid = self._game_proc.pid if self._game_proc else None
-        for _ in range(60):
+        for i in range(90):  # up to ~45s
             if not self._is_running():
                 self._update(cinematic=False, cinematic_stage="error",
                              cinematic_detail="Minecraft zakończył się przed otwarciem okna.")
                 return
             hwnd = game.find_minecraft_window(pid)
-            if hwnd:
+            if hwnd and int(hwnd) not in hidden:
+                game.hide_window(hwnd)
+                hidden.add(int(hwnd))
+                self._update(cinematic_detail="Okno gry wykryte — ładowanie w tle...")
+            # Prefer a stable hidden window; keep polling a bit after first see
+            if hwnd and i > 6:
+                # give the client a moment to finish first paint while hidden
                 break
             time.sleep(0.5)
+        else:
+            if not hwnd:
+                self._update(cinematic_stage="handoff",
+                             cinematic_detail="Nie znaleziono okna — gra działa w tle.")
+                time.sleep(1.0)
+                self._update(cinematic=False)
+                return
 
-        if not hwnd:
-            self._update(cinematic_stage="handoff", cinematic_detail="Nie znaleziono okna — gra działa w tle.")
-            time.sleep(1.2)
-            self._update(cinematic=False)
-            return
+        # Extra settle time while still hidden
+        for _ in range(6):
+            if not self._is_running():
+                self._update(cinematic=False, cinematic_stage="error",
+                             cinematic_detail="Minecraft zakończył się podczas ładowania.")
+                return
+            # re-hide if the client re-showed itself
+            hwnd = game.find_minecraft_window(pid) or hwnd
+            if hwnd:
+                game.hide_window(hwnd)
+            time.sleep(0.4)
 
-        self._update(cinematic_stage="handoff", cinematic_detail="Przechodzenie do gry...")
+        self._update(cinematic_stage="handoff", cinematic_detail="Odsłanianie Minecraft...")
+        time.sleep(0.45)
         try:
-            game.make_borderless_fullscreen(hwnd)
-            game.focus_window(hwnd)
+            if hwnd:
+                game.make_borderless_fullscreen(hwnd)
+                game.show_window(hwnd)
+                game.focus_window(hwnd)
         except Exception:
             logging.debug("cinematic handoff", exc_info=True)
-        time.sleep(0.8)
+
+        # Let the UI play the exit transition, then minimize launcher
+        time.sleep(0.9)
+        self._update(cinematic=False, cinematic_stage="done")
+        time.sleep(0.55)
         try:
             if self._window:
                 self._window.minimize()
         except Exception:
             pass
-        self._update(cinematic=False, cinematic_stage="done")
 
     def set_fullscreen_launcher(self, enabled: bool = True):
         if not self._window:
@@ -524,7 +569,7 @@ class Api:
             title = "Paczka modów niedostępna"
         self._update(pack=f"{title}  ·  NeoForge {MINECRAFT_VERSION}")
         # Push version details for the Wersje tab
-        info = updater.launcher_update_info(manifest)
+        info = updater.launcher_update_info(manifest, self._config)
         self._update(versions=info)
         return manifest
 
@@ -540,26 +585,27 @@ class Api:
         """Manual update check from the Wersje tab."""
         self._status("Sprawdzanie aktualizacji...")
         manifest = self._manifest()
-        info = updater.launcher_update_info(manifest)
+        info = updater.launcher_update_info(manifest, self._config)
+        self._update(versions=info)
         if info.get("can_update_launcher"):
             self._status(f"Dostępna nowa wersja launchera: {info['remote_launcher']}")
-        elif manifest:
+        elif info.get("launcher_info"):
             pack = info.get("pack") or {}
-            self._status(f"Wszystko aktualne. Paczka: {pack.get('version', '?')}")
+            pv = pack.get("version") or "?"
+            self._status(f"Launcher aktualny ({info.get('local_launcher')}). Paczka: {pv}")
         else:
-            self._status("Nie udało się pobrać informacji o aktualizacjach.")
+            self._status("Brak danych o launcherze (release launcher-latest). Paczka sprawdzona osobno.")
 
     def _apply_launcher_update(self):
-        """Download + install newer Launcher.exe and restart."""
+        """Download + install newer Launcher.exe from launcher-latest release and restart."""
         self._status("Pobieranie nowej wersji launchera...")
-        manifest = self._manifest()
-        if not manifest:
-            raise LauncherError("Brak manifestu — nie można zaktualizować launchera.")
-        info = updater.launcher_update_info(manifest)
+        info = updater.launcher_update_info(None, self._config)
+        self._update(versions=info)
         if not info.get("can_update_launcher"):
-            self._status("Launcher jest już w najnowszej wersji.")
+            self._status("Launcher jest już w najnowszej wersji lub brak danych z GitHub.")
             return
-        if updater.update_and_restart(manifest, self._progress):
+        remote = info.get("launcher_info") or {}
+        if updater.update_and_restart(remote, self._progress):
             self._status("Uruchamianie nowej wersji...")
             self._window.destroy()
             return
@@ -570,8 +616,10 @@ class Api:
         self._status("Sprawdzanie aktualizacji...")
         try:
             manifest = self._manifest()
-            # Auto-update launcher if a newer one is published in the latest GitHub Release
-            if manifest and updater.update_and_restart(manifest, self._progress):
+            # Auto-update from dedicated launcher-latest release (Actions publishes it)
+            info = updater.launcher_update_info(manifest, self._config)
+            remote = info.get("launcher_info")
+            if remote and info.get("can_update_launcher") and updater.update_and_restart(remote, self._progress):
                 self._window.destroy()
                 return
         except Exception:
@@ -744,7 +792,7 @@ def main():
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
         width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
-        frameless=True, easy_drag=True, text_select=False, shadow=True)
+        frameless=True, easy_drag=True, text_select=False, shadow=True, resizable=True)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:
