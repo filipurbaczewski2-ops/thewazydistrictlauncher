@@ -46,7 +46,7 @@ button,input,a,textarea,select,.tab,.panel,.join,.play,.ghost,.theme-pill{-webki
   box-shadow:0 1px 0 rgba(255,111,174,.2)}
 .titlebar::after{content:"";position:absolute;left:10%;right:10%;bottom:0;height:1px;
   background:linear-gradient(90deg,transparent,var(--pink),var(--cyan),transparent);opacity:.85;pointer-events:none}
-.titlebar-left{display:flex;align-items:center;gap:10px;min-width:0}
+.titlebar-left{display:flex;align-items:center;gap:10px;min-width:0;-webkit-app-region:drag;app-region:drag;flex:1;height:100%}
 .titlebar-left img{width:22px;height:22px;border-radius:6px;pointer-events:none}
 .titlebar-title{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
   background:linear-gradient(100deg,var(--sun),var(--pink),var(--cyan));background-size:200% 100%;
@@ -531,7 +531,17 @@ on("play", () => {
   if (state.running) { a.terminate_game(); return; }
   a.play(+$("ram").value, state.offline || state.prefer_offline);
 });
-on("join", () => { const a = api(); if (a) a.join_server(+$("ram").value); });
+on("join", () => {
+  const a = api(); if (!a) return;
+  const host = ($("serverHost") && $("serverHost").value || state.server_host || "").trim();
+  const port = ($("serverPort") && $("serverPort").value) || state.server_port || 25565;
+  if (!host) {
+    dialog("Brak serwera", "Wpisz adres serwera w zakładce Ustawienia (np. play.example.com) i spróbuj ponownie.");
+    return;
+  }
+  state.server_host = host;
+  a.join_server(+$("ram").value, host, port);
+});
 on("account", () => {
   const a = api(); if (!a) return;
   state.account && !state.offline ? a.logout() : a.login();
@@ -604,13 +614,16 @@ on("btnUpdateLauncher", () => dialog(
 ));
 const tb = document.querySelector(".titlebar");
 if (tb) {
+  const isDragTarget = (el) => !el.closest(".win-btn, .titlebar-right, button, input");
   tb.addEventListener("mousedown", e => {
     if (e.button !== 0) return;
-    if (e.target.closest(".win-btn, .titlebar-right")) return;
-    const a = api(); if (a && a.start_drag) a.start_drag();
+    if (!isDragTarget(e.target)) return;
+    e.preventDefault();
+    const a = api();
+    if (a && a.start_drag) a.start_drag();
   });
   tb.addEventListener("dblclick", e => {
-    if (e.target.closest(".win-btn, .titlebar-right")) return;
+    if (!isDragTarget(e.target)) return;
     const a = api(); if (a) a.toggle_maximize();
   });
 }

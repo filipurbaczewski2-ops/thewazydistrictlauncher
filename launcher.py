@@ -222,28 +222,65 @@ class Api:
             logging.debug("maximize/restore failed", exc_info=True)
             self._maximized = False
 
+    def _hwnd(self):
+        """Best-effort Win32 HWND for the launcher window."""
+        if sys.platform != "win32" or not self._window:
+            return None
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        candidates = []
+        for attr in ("native_handle", "hwnd", "_hwnd", "handle"):
+            val = getattr(self._window, attr, None)
+            if val:
+                candidates.append(val)
+        native = getattr(self._window, "native", None)
+        if native is not None:
+            for attr in ("Handle", "hwnd", "HandleRef"):
+                val = getattr(native, attr, None)
+                if val:
+                    candidates.append(getattr(val, "Handle", val))
+        # Match by window title
+        title = (self._config.get("launcher_name") or "").encode("utf-16le")
+        found = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def enum_cb(hwnd, _lparam):
+            buf = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, buf, 512)
+            if self._config.get("launcher_name", "") in buf.value:
+                found.append(hwnd)
+            return True
+
+        try:
+            user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+        except Exception:
+            pass
+        candidates.extend(found)
+        candidates.append(user32.GetForegroundWindow())
+        for c in candidates:
+            try:
+                h = int(c)
+                if h and user32.IsWindow(h):
+                    return h
+            except Exception:
+                continue
+        return None
+
     def start_drag(self):
         """Begin a native window drag (Windows). Called from the titlebar."""
-        if sys.platform != "win32" or not self._window:
+        if sys.platform != "win32":
             return
         try:
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.windll.user32
-            # Prefer GUI-provided handle when available
-            hwnd = None
-            for attr in ("native_handle", "hwnd", "_hwnd"):
-                hwnd = getattr(self._window, attr, None)
-                if hwnd:
-                    break
-            if not hwnd:
-                # Fallback: foreground window (our launcher)
-                hwnd = user32.GetForegroundWindow()
+            hwnd = self._hwnd()
             if not hwnd:
                 return
             user32.ReleaseCapture()
             # WM_NCLBUTTONDOWN = 0x00A1, HTCAPTION = 2
-            user32.SendMessageW(wintypes.HWND(int(hwnd)), 0x00A1, 2, 0)
+            user32.SendMessageW(wintypes.HWND(hwnd), 0x00A1, 2, 0)
         except Exception:
             logging.debug("start_drag failed", exc_info=True)
 
@@ -283,12 +320,22 @@ class Api:
         self._push_settings()
         return True
 
-    def join_server(self, ram_gb):
-        """Launch and auto-connect to the configured server."""
-        host = (self._settings.get("server_host") or "").strip()
+    def join_server(self, ram_gb, host=None, port=None):
+        """Launch and auto-connect to a Minecraft server (Quick Play + --server)."""
+        # Prefer values passed from the UI; fall back to saved settings
+        host = (host if host is not None else self._settings.get("server_host") or "").strip()
         if not host:
-            self._fail("Ustaw adres serwera w zakładce Ustawienia.")
+            self._fail("Ustaw adres serwera w zakładce Ustawienia (host / IP).")
             return
+        try:
+            port = int(port if port not in (None, "") else self._settings.get("server_port") or 25565)
+        except (TypeError, ValueError):
+            port = 25565
+        port = max(1, min(65535, port))
+        # Persist so the next launch remembers them
+        self._settings["server_host"] = host
+        self._settings["server_port"] = port
+
         offline = bool(self._offline or (not self._session and self._settings.get("prefer_offline")))
         if self._is_running():
             self.terminate_game()
@@ -296,9 +343,13 @@ class Api:
         if not self._session and not offline:
             self._fail("Zaloguj się lub włącz tryb offline, żeby dołączyć do serwera.")
             return
+        if offline:
+            # Still allow the attempt; many servers reject offline sessions
+            logging.info("joining server in offline mode — online-mode servers will refuse the connection")
         ram_mb = max(2, min(16, int(ram_gb))) * 1024
         self._settings["ram_mb"] = ram_mb
         write_json(self._settings_path, self._settings)
+        self._push_settings()
         self._run(lambda: self._play(ram_mb, offline=offline, join=True))
 
     def terminate_game(self):

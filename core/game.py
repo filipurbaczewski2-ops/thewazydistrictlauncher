@@ -100,9 +100,12 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
         "jvmArguments": jvm,
     }
     if server:
-        options["server"] = server
-        if port:
-            options["port"] = int(port)
+        host = str(server).strip()
+        p = str(int(port) if port not in (None, "") else 25565)
+        # Classic args (older versions) + Quick Play (1.20+ / modern clients)
+        options["server"] = host
+        options["port"] = p
+        options["quickPlayMultiplayer"] = f"{host}:{p}"
     if resolution:
         options["customResolution"] = True
         options["resolutionWidth"] = str(resolution[0])
