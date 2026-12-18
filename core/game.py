@@ -259,3 +259,78 @@ def optimizer_jvm(profile: str, ram_mb: int, preallocate: bool) -> list[str]:
         # Remove any existing Xms; launch() already sets Xmx/Xms defaults — caller merges
         flags.append(f"-Xms{ram_mb}M")
     return flags
+
+
+def find_minecraft_window(pid: int | None = None):
+    """Return HWND of a visible Minecraft/LWJGL window, optionally matching pid."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lp):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length < 1:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value
+        low = title.lower()
+        if "minecraft" in low or "lwjgl" in low or "twd" in low:
+            if pid:
+                proc_id = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
+                # accept window if pid matches process or any child-ish title match
+                if proc_id.value and proc_id.value != pid:
+                    # still accept "Minecraft*" titles — JVM may host on different pid in rare cases
+                    if "minecraft" not in low:
+                        return True
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found[0] if found else None
+
+
+def focus_window(hwnd) -> None:
+    if sys.platform != "win32" or not hwnd:
+        return
+    import ctypes
+    user32 = ctypes.windll.user32
+    try:
+        user32.ShowWindow(int(hwnd), 9)  # SW_RESTORE
+        user32.SetForegroundWindow(int(hwnd))
+    except Exception:
+        pass
+
+
+def make_borderless_fullscreen(hwnd) -> None:
+    """Strip chrome and stretch the game window to the primary monitor."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    GWL_STYLE = -16
+    GWL_EXSTYLE = -20
+    WS_POPUP = 0x80000000
+    WS_VISIBLE = 0x10000000
+    WS_MINIMIZEBOX = 0x00020000
+    SWP_FRAMECHANGED = 0x0020
+    SWP_SHOWWINDOW = 0x0040
+    try:
+        hwnd = int(hwnd)
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        # popup + visible
+        user32.SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE | WS_MINIMIZEBOX)
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, 0)
+        w = user32.GetSystemMetrics(0)
+        h = user32.GetSystemMetrics(1)
+        user32.SetWindowPos(hwnd, 0, 0, 0, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+    except Exception:
+        pass

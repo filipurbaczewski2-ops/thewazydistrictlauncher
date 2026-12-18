@@ -391,6 +391,89 @@ class Api:
         self._push_settings()
         self._run(lambda: self._play(ram_mb, offline=offline, join=True))
 
+    def cinematic_play(self, ram_gb, offline: bool = False, join: bool = False):
+        """Launch with fullscreen cinematic overlay + handoff to the game window."""
+        if self._is_running():
+            self.terminate_game()
+            return
+        use_offline = offline or self._offline or (
+            not self._session and self._settings.get("prefer_offline"))
+        if not self._session and not use_offline:
+            self._fail("Zaloguj się lub włącz tryb offline, żeby uruchomić tryb kinowy.")
+            return
+        ram_mb = max(2, min(16, int(ram_gb))) * 1024
+        self._settings["ram_mb"] = ram_mb
+        write_json(self._settings_path, self._settings)
+        self._run(lambda: self._cinematic_play(ram_mb, offline=bool(use_offline), join=bool(join)))
+
+    def _cinematic_play(self, ram_mb, offline=False, join=False):
+        self._update(cinematic=True, cinematic_stage="boot", cinematic_detail="Inicjalizacja...")
+        original_status = self._status
+
+        def cstatus(msg):
+            original_status(msg)
+            stage = "assets"
+            low = (msg or "").lower()
+            if "neoforge" in low or "forge" in low:
+                stage = "mods"
+            elif "urucham" in low or "launch" in low:
+                stage = "launch"
+            elif "pacz" in low or "mod" in low:
+                stage = "mods"
+            self._update(cinematic_stage=stage, cinematic_detail=msg)
+
+        self._status = cstatus
+        try:
+            self._play(ram_mb, offline=offline, join=join)
+        finally:
+            self._status = original_status
+
+        self._update(cinematic_stage="wait_window", cinematic_detail="Oczekiwanie na okno Minecraft...")
+        hwnd = None
+        pid = self._game_proc.pid if self._game_proc else None
+        for _ in range(60):
+            if not self._is_running():
+                self._update(cinematic=False, cinematic_stage="error",
+                             cinematic_detail="Minecraft zakończył się przed otwarciem okna.")
+                return
+            hwnd = game.find_minecraft_window(pid)
+            if hwnd:
+                break
+            time.sleep(0.5)
+
+        if not hwnd:
+            self._update(cinematic_stage="handoff", cinematic_detail="Nie znaleziono okna — gra działa w tle.")
+            time.sleep(1.2)
+            self._update(cinematic=False)
+            return
+
+        self._update(cinematic_stage="handoff", cinematic_detail="Przechodzenie do gry...")
+        try:
+            game.make_borderless_fullscreen(hwnd)
+            game.focus_window(hwnd)
+        except Exception:
+            logging.debug("cinematic handoff", exc_info=True)
+        time.sleep(0.8)
+        try:
+            if self._window:
+                self._window.minimize()
+        except Exception:
+            pass
+        self._update(cinematic=False, cinematic_stage="done")
+
+    def set_fullscreen_launcher(self, enabled: bool = True):
+        if not self._window:
+            return
+        try:
+            if enabled:
+                self._window.maximize()
+                self._maximized = True
+            else:
+                self._window.restore()
+                self._maximized = False
+        except Exception:
+            pass
+
     def terminate_game(self):
         """Kill the running Minecraft process."""
         proc = self._game_proc
