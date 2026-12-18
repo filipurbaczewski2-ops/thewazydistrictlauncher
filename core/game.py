@@ -10,6 +10,70 @@ from minecraft_launcher_lib.mod_loader._neoforge import Neoforge
 from .common import (LAUNCHER_VERSION, MINECRAFT_VERSION, NEOFORGE_VERSION, LauncherError,
                      check_neoforge)
 
+# Client JVM profiles (safe; not server Aikar flags)
+OPTIMIZER_PROFILES = {
+    "balanced": [
+        "-XX:+UseG1GC",
+        "-XX:+ParallelRefProcEnabled",
+        "-XX:MaxGCPauseMillis=200",
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:+DisableExplicitGC",
+        "-XX:G1NewSizePercent=20",
+        "-XX:G1ReservePercent=20",
+        "-XX:G1HeapRegionSize=32M",
+        "-XX:+PerfDisableSharedMem",
+        "-XX:MaxTenuringThreshold=1",
+        "-Dfml.ignoreInvalidMinecraftCertificates=true",
+        "-Dfml.ignorePatchDiscrepancies=true",
+    ],
+    "performance": [
+        "-XX:+UseG1GC",
+        "-XX:+ParallelRefProcEnabled",
+        "-XX:MaxGCPauseMillis=100",
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:+DisableExplicitGC",
+        "-XX:G1NewSizePercent=20",
+        "-XX:G1ReservePercent=20",
+        "-XX:G1HeapRegionSize=32M",
+        "-XX:G1HeapWastePercent=5",
+        "-XX:G1MixedGCCountTarget=4",
+        "-XX:InitiatingHeapOccupancyPercent=15",
+        "-XX:G1MixedGCLiveThresholdPercent=90",
+        "-XX:G1RSetUpdatingPauseTimePercent=5",
+        "-XX:SurvivorRatio=32",
+        "-XX:+PerfDisableSharedMem",
+        "-XX:MaxTenuringThreshold=1",
+        "-XX:+AlwaysPreTouch",
+        "-XX:+UseStringDeduplication",
+        "-Dfml.ignoreInvalidMinecraftCertificates=true",
+        "-Dfml.ignorePatchDiscrepancies=true",
+    ],
+    "low_latency": [
+        "-XX:+UseG1GC",
+        "-XX:+ParallelRefProcEnabled",
+        "-XX:MaxGCPauseMillis=50",
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:+DisableExplicitGC",
+        "-XX:G1NewSizePercent=30",
+        "-XX:G1MaxNewSizePercent=40",
+        "-XX:G1ReservePercent=15",
+        "-XX:G1HeapRegionSize=16M",
+        "-XX:+PerfDisableSharedMem",
+        "-XX:MaxTenuringThreshold=1",
+        "-XX:+AlwaysPreTouch",
+        "-Dfml.ignoreInvalidMinecraftCertificates=true",
+        "-Dfml.ignorePatchDiscrepancies=true",
+    ],
+}
+
+# Windows priority classes
+PRIORITY_CLASSES = {
+    "normal": 0x00000020,       # NORMAL_PRIORITY_CLASS
+    "above_normal": 0x00008000, # ABOVE_NORMAL_PRIORITY_CLASS
+    "high": 0x00000080,         # HIGH_PRIORITY_CLASS
+}
+
+
 
 def _callbacks(status, progress) -> dict:
     total = {"max": 0}
@@ -88,7 +152,13 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
     Optional server/port auto-joins a multiplayer server after the main menu.
     """
     is_offline = bool(session.get("offline") or session.get("token") in (None, "", "0"))
-    jvm = [f"-Xmx{ram_mb}M", "-Xms1024M"] + list(pack.get("jvm_args") or []) + list(extra_jvm or [])
+    # If optimizer preallocate passed -Xms in extra_jvm, don't force 1024M
+    extra = list(pack.get("jvm_args") or []) + list(extra_jvm or [])
+    has_xms = any(str(a).startswith("-Xms") for a in extra)
+    jvm = [f"-Xmx{ram_mb}M"]
+    if not has_xms:
+        jvm.append("-Xms1024M")
+    jvm += extra
     options = {
         "username": session["name"],
         "uuid": session["uuid"],
@@ -125,3 +195,67 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
     if process.poll() not in (None, 0):
         raise LauncherError(f"Minecraft zamknął się z błędem. Szczegóły w logu:\n{log_path}")
     return process
+
+
+def set_priority(process: subprocess.Popen, level: str = "high") -> None:
+    """Set Minecraft process priority on Windows."""
+    if process is None or sys.platform != "win32":
+        return
+    value = PRIORITY_CLASSES.get(level, PRIORITY_CLASSES["high"])
+    try:
+        import ctypes
+        # PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION
+        handle = ctypes.windll.kernel32.OpenProcess(0x0200 | 0x0400, False, int(process.pid))
+        if handle:
+            ctypes.windll.kernel32.SetPriorityClass(handle, value)
+            ctypes.windll.kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+
+
+def apply_mc_options(game_dir: Path, opts: dict) -> None:
+    """Merge lightweight performance tweaks into Minecraft options.txt."""
+    if not opts:
+        return
+    path = game_dir / "options.txt"
+    current = {}
+    if path.is_file():
+        try:
+            for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if ":" in line:
+                    k, _, v = line.partition(":")
+                    current[k.strip()] = v.strip()
+        except Exception:
+            pass
+    mapping = {
+        "vsync": ("maxFps", None),  # handled below
+    }
+    if "vsync" in opts:
+        current["enableVsync"] = "true" if opts["vsync"] else "false"
+    if "max_fps" in opts and opts["max_fps"]:
+        current["maxFps"] = str(int(opts["max_fps"]))
+    if opts.get("fast_graphics"):
+        current["graphicsMode"] = "fast"
+        current["particles"] = "minimal"
+        current["entityShadows"] = "false"
+        current["cloudStatus"] = "false"
+        current["biomeBlendRadius"] = "1"
+        current["entityDistanceScaling"] = "0.75"
+    if "render_distance" in opts and opts["render_distance"]:
+        current["renderDistance"] = str(int(opts["render_distance"]))
+    if "simulation_distance" in opts and opts["simulation_distance"]:
+        current["simulationDistance"] = str(int(opts["simulation_distance"]))
+    try:
+        lines = [f"{k}:{v}" for k, v in sorted(current.items())]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def optimizer_jvm(profile: str, ram_mb: int, preallocate: bool) -> list[str]:
+    """Build JVM arg list from profile + optional Xms=Xmx."""
+    flags = list(OPTIMIZER_PROFILES.get(profile) or OPTIMIZER_PROFILES["balanced"])
+    if preallocate and ram_mb > 0:
+        # Remove any existing Xms; launch() already sets Xmx/Xms defaults — caller merges
+        flags.append(f"-Xms{ram_mb}M")
+    return flags

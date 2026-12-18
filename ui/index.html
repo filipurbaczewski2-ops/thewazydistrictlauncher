@@ -35,9 +35,15 @@ input[type=text]:focus{border-color:var(--cyan)}
 
 
 /* custom frameless chrome */
-button,input,a,textarea,select,.tab,.panel,.join,.play,.ghost,.theme-pill{-webkit-app-region:no-drag;app-region:no-drag}
+/* easy_drag=True: only elements WITHOUT no-drag move the window.
+   Mark all interactive chrome as no-drag; leave titlebar/hero empty space draggable. */
+button,input,a,textarea,select,label,select,.tab,.tabs,.panel,.join,.play,.ghost,.theme-pill,.chip,
+.account,.row,.line,.bar,.dialog,.veil,.actions{-webkit-app-region:no-drag;app-region:no-drag}
 .titlebar{-webkit-app-region:drag;app-region:drag}
+.titlebar-left{-webkit-app-region:drag;app-region:drag}
 .titlebar-right,.win-btn{-webkit-app-region:no-drag;app-region:no-drag}
+.hero,.logo-wrap{-webkit-app-region:drag;app-region:drag}
+.hero button,.hero input{-webkit-app-region:no-drag;app-region:no-drag}
 
 .titlebar{position:relative;flex:none;height:40px;z-index:20;display:flex;align-items:center;justify-content:space-between;
   padding:0 10px 0 14px;-webkit-app-region:drag;app-region:drag;
@@ -324,6 +330,33 @@ body.paused *{animation-play-state:paused!important}
             <button class="theme-pill" data-theme="midnight" title="Midnight"></button>
           </div>
         </div>
+        <div class="field">
+          <label>Optymalizator wydajności</label>
+          <label class="toggle"><input type="checkbox" id="optimizer" checked> Włącz optymalizator JVM</label>
+          <div class="row" style="margin-top:8px"><span>Profil JVM</span>
+            <select id="optProfile" style="background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.15);border-radius:10px;color:var(--text);padding:6px 10px">
+              <option value="balanced">Zbalansowany</option>
+              <option value="performance" selected>Wydajność</option>
+              <option value="low_latency">Niski opóźnienie</option>
+            </select>
+          </div>
+          <label class="toggle"><input type="checkbox" id="preallocate" checked> Pre-alokuj RAM (Xms = Xmx, mniej zacinek)</label>
+          <div class="row"><span>Priorytet procesu</span>
+            <select id="procPriority" style="background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.15);border-radius:10px;color:var(--text);padding:6px 10px">
+              <option value="normal">Normalny</option>
+              <option value="above_normal">Powyżej normalnego</option>
+              <option value="high" selected>Wysoki</option>
+            </select>
+          </div>
+          <hr>
+          <label class="toggle"><input type="checkbox" id="optMc" checked> Optymalizuj ustawienia gry (options.txt)</label>
+          <label class="toggle"><input type="checkbox" id="optVsync"> VSync</label>
+          <label class="toggle"><input type="checkbox" id="optFastGfx" checked> Szybna grafika / mało cząsteczek / bez cieni</label>
+          <div class="row"><span>Max FPS</span><input type="text" id="optMaxFps" value="120" style="width:80px"></div>
+          <div class="row"><span>Render distance</span><input type="text" id="optRD" value="12" style="width:80px"></div>
+          <div class="row"><span>Simulation distance</span><input type="text" id="optSD" value="8" style="width:80px"></div>
+          <p class="hint">Optymalizator JVM i priorytet działają przy każdym uruchomieniu. Ustawienia gry zapisują się do options.txt (możesz je potem zmienić w Minecraft).</p>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="ghost main" id="saveSettings">Zapisz ustawienia</button>
           <button class="ghost" id="folder">Folder gry</button>
@@ -363,7 +396,10 @@ const state = {
   versions: null, installed: false, running: false,
   server_host: "", server_port: 25565, jvm_args: "",
   resolution_w: 1920, resolution_h: 1080, fullscreen: false,
-  theme: "violet"
+  theme: "violet", optimizer: true, optimizer_profile: "performance",
+  preallocate_ram: true, process_priority: "high",
+  opt_mc_settings: true, opt_vsync: false, opt_max_fps: 120,
+  opt_fast_graphics: true, opt_render_distance: 12, opt_simulation_distance: 8
 };
 let shown = 0, onYes = null;
 
@@ -508,6 +544,16 @@ window.ui = {
     if ("resolution_w" in changes && $("resW")) $("resW").value = changes.resolution_w || 1920;
     if ("resolution_h" in changes && $("resH")) $("resH").value = changes.resolution_h || 1080;
     if ("fullscreen" in changes && $("fullscreen")) $("fullscreen").checked = !!changes.fullscreen;
+    if ("optimizer" in changes && $("optimizer")) $("optimizer").checked = !!changes.optimizer;
+    if ("optimizer_profile" in changes && $("optProfile")) $("optProfile").value = changes.optimizer_profile || "performance";
+    if ("preallocate_ram" in changes && $("preallocate")) $("preallocate").checked = !!changes.preallocate_ram;
+    if ("process_priority" in changes && $("procPriority")) $("procPriority").value = changes.process_priority || "high";
+    if ("opt_mc_settings" in changes && $("optMc")) $("optMc").checked = !!changes.opt_mc_settings;
+    if ("opt_vsync" in changes && $("optVsync")) $("optVsync").checked = !!changes.opt_vsync;
+    if ("opt_fast_graphics" in changes && $("optFastGfx")) $("optFastGfx").checked = !!changes.opt_fast_graphics;
+    if ("opt_max_fps" in changes && $("optMaxFps")) $("optMaxFps").value = changes.opt_max_fps || 120;
+    if ("opt_render_distance" in changes && $("optRD")) $("optRD").value = changes.opt_render_distance || 12;
+    if ("opt_simulation_distance" in changes && $("optSD")) $("optSD").value = changes.opt_simulation_distance || 8;
     if ("versions" in changes) {
       state.versions = changes.versions;
       const v = changes.versions || {};
@@ -596,7 +642,17 @@ on("saveSettings", () => {
     resolution_w: $("resW").value,
     resolution_h: $("resH").value,
     fullscreen: $("fullscreen").checked,
-    theme: state.theme
+    theme: state.theme,
+    optimizer: $("optimizer") ? $("optimizer").checked : true,
+    optimizer_profile: $("optProfile") ? $("optProfile").value : "performance",
+    preallocate_ram: $("preallocate") ? $("preallocate").checked : true,
+    process_priority: $("procPriority") ? $("procPriority").value : "high",
+    opt_mc_settings: $("optMc") ? $("optMc").checked : true,
+    opt_vsync: $("optVsync") ? $("optVsync").checked : false,
+    opt_fast_graphics: $("optFastGfx") ? $("optFastGfx").checked : true,
+    opt_max_fps: $("optMaxFps") ? $("optMaxFps").value : 120,
+    opt_render_distance: $("optRD") ? $("optRD").value : 12,
+    opt_simulation_distance: $("optSD") ? $("optSD").value : 8
   });
   state.server_host = ($("serverHost").value || "").trim();
   render();

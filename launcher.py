@@ -38,6 +38,16 @@ class Api:
             "resolution_h": 1080,
             "fullscreen": False,
             "theme": "violet",
+            "optimizer": True,
+            "optimizer_profile": "performance",
+            "preallocate_ram": True,
+            "process_priority": "high",
+            "opt_mc_settings": True,
+            "opt_vsync": False,
+            "opt_max_fps": 120,
+            "opt_fast_graphics": True,
+            "opt_render_distance": 12,
+            "opt_simulation_distance": 8,
         })
         self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
                           self._home / "account.dat")
@@ -316,6 +326,35 @@ class Api:
             s["fullscreen"] = bool(data["fullscreen"])
         if "theme" in data and data["theme"] in ("violet", "emerald", "sunset", "midnight"):
             s["theme"] = data["theme"]
+        if "optimizer" in data:
+            s["optimizer"] = bool(data["optimizer"])
+        if "optimizer_profile" in data and data["optimizer_profile"] in ("balanced", "performance", "low_latency"):
+            s["optimizer_profile"] = data["optimizer_profile"]
+        if "preallocate_ram" in data:
+            s["preallocate_ram"] = bool(data["preallocate_ram"])
+        if "process_priority" in data and data["process_priority"] in ("normal", "above_normal", "high"):
+            s["process_priority"] = data["process_priority"]
+        if "opt_mc_settings" in data:
+            s["opt_mc_settings"] = bool(data["opt_mc_settings"])
+        if "opt_vsync" in data:
+            s["opt_vsync"] = bool(data["opt_vsync"])
+        if "opt_max_fps" in data:
+            try:
+                s["opt_max_fps"] = max(30, min(260, int(data["opt_max_fps"])))
+            except (TypeError, ValueError):
+                pass
+        if "opt_fast_graphics" in data:
+            s["opt_fast_graphics"] = bool(data["opt_fast_graphics"])
+        if "opt_render_distance" in data:
+            try:
+                s["opt_render_distance"] = max(2, min(32, int(data["opt_render_distance"])))
+            except (TypeError, ValueError):
+                pass
+        if "opt_simulation_distance" in data:
+            try:
+                s["opt_simulation_distance"] = max(2, min(32, int(data["opt_simulation_distance"])))
+            except (TypeError, ValueError):
+                pass
         write_json(self._settings_path, s)
         self._push_settings()
         return True
@@ -508,6 +547,16 @@ class Api:
             resolution_h=s.get("resolution_h", 1080),
             fullscreen=bool(s.get("fullscreen")),
             theme=s.get("theme", "violet"),
+            optimizer=bool(s.get("optimizer", True)),
+            optimizer_profile=s.get("optimizer_profile", "performance"),
+            preallocate_ram=bool(s.get("preallocate_ram", True)),
+            process_priority=s.get("process_priority", "high"),
+            opt_mc_settings=bool(s.get("opt_mc_settings", True)),
+            opt_vsync=bool(s.get("opt_vsync", False)),
+            opt_max_fps=int(s.get("opt_max_fps") or 120),
+            opt_fast_graphics=bool(s.get("opt_fast_graphics", True)),
+            opt_render_distance=int(s.get("opt_render_distance") or 12),
+            opt_simulation_distance=int(s.get("opt_simulation_distance") or 8),
             installed=self._is_installed(),
             running=self._is_running(),
         )
@@ -515,16 +564,20 @@ class Api:
     def _watch_game(self):
         """Poll the game process so the UI can switch GRAJ ↔ TERMINUJ."""
         was_running = False
+        last_installed = None
         while not self._watch_stop.is_set():
             running = self._is_running()
+            installed = self._is_installed()
             if was_running and not running:
                 try:
                     self._rpc.set_launcher()
                 except Exception:
                     pass
+            if running != was_running or installed != last_installed:
+                self._update(running=running, installed=installed)
             was_running = running
-            self._update(running=running, installed=self._is_installed())
-            time.sleep(1.5)
+            last_installed = installed
+            time.sleep(2.0)
 
     def _play(self, ram_mb, force=False, start=True, offline=False, join=False):
         manifest = self._manifest()
@@ -557,6 +610,20 @@ class Api:
         host = (self._settings.get("server_host") or "").strip() if join else ""
         port = int(self._settings.get("server_port") or 25565) if host else None
         extra_jvm = [a for a in (self._settings.get("jvm_args") or "").split() if a]
+        if self._settings.get("optimizer", True):
+            profile = self._settings.get("optimizer_profile") or "performance"
+            pre = bool(self._settings.get("preallocate_ram", True))
+            for flag in game.optimizer_jvm(profile, ram_mb if pre else 0, pre):
+                if flag not in extra_jvm:
+                    extra_jvm.append(flag)
+        if self._settings.get("opt_mc_settings", True):
+            game.apply_mc_options(self._game_dir, {
+                "vsync": bool(self._settings.get("opt_vsync", False)),
+                "max_fps": int(self._settings.get("opt_max_fps") or 120),
+                "fast_graphics": bool(self._settings.get("opt_fast_graphics", True)),
+                "render_distance": int(self._settings.get("opt_render_distance") or 12),
+                "simulation_distance": int(self._settings.get("opt_simulation_distance") or 8),
+            })
         res = (int(self._settings.get("resolution_w") or 1920),
                int(self._settings.get("resolution_h") or 1080))
         fullscreen = bool(self._settings.get("fullscreen"))
@@ -569,6 +636,9 @@ class Api:
             server=host or None, port=port, extra_jvm=extra_jvm,
             resolution=res, fullscreen=fullscreen,
         )
+        prio = self._settings.get("process_priority") or "high"
+        if prio != "normal":
+            game.set_priority(proc, prio)
         self._game_proc = proc
         self._update(running=True)
         try:
@@ -591,7 +661,7 @@ def main():
     api._window = webview.create_window(
         api._config["launcher_name"], str(resource_dir() / "ui" / "index.html"), js_api=api,
         width=1080, height=720, min_size=(940, 640), background_color="#0d0720",
-        frameless=True, easy_drag=False, text_select=False, shadow=True)
+        frameless=True, easy_drag=True, text_select=False, shadow=True)
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None)
     except Exception:
