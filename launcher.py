@@ -376,19 +376,22 @@ class Api:
         self._push_settings()
         return True
 
-    def join_server(self, ram_gb, host=None, port=None):
-        """Launch and auto-connect to a Minecraft server (Quick Play + --server)."""
-        # Prefer values passed from the UI; fall back to saved settings
-        host = (host if host is not None else self._settings.get("server_host") or "").strip()
-        if not host:
-            self._fail("Ustaw adres serwera w zakładce Ustawienia (host / IP).")
-            return
+    def _official_server(self):
+        """Locked server from launcher_config.json (IP / PORT)."""
+        host = str(self._config.get("IP") or self._config.get("server_ip") or "").strip()
         try:
-            port = int(port if port not in (None, "") else self._settings.get("server_port") or 25565)
+            port = int(self._config.get("PORT") or self._config.get("server_port") or 25565)
         except (TypeError, ValueError):
             port = 25565
-        port = max(1, min(65535, port))
-        # Persist so the next launch remembers them
+        return host, max(1, min(65535, port))
+
+    def join_server(self, ram_gb, host=None, port=None):
+        """Launch and auto-connect to the official server (IP/PORT from launcher_config)."""
+        # Always locked to config — UI cannot override
+        host, port = self._official_server()
+        if not host or host.startswith("PUT_"):
+            self._fail("Brak oficjalnego serwera w konfiguracji (ustaw IP i PORT w launcher_config.json).")
+            return
         self._settings["server_host"] = host
         self._settings["server_port"] = port
 
@@ -400,8 +403,7 @@ class Api:
             self._fail("Zaloguj się lub włącz tryb offline, żeby dołączyć do serwera.")
             return
         if offline:
-            # Still allow the attempt; many servers reject offline sessions
-            logging.info("joining server in offline mode — online-mode servers will refuse the connection")
+            logging.info("joining official server in offline mode — online-mode will refuse")
         ram_mb = max(2, min(16, int(ram_gb))) * 1024
         self._settings["ram_mb"] = ram_mb
         write_json(self._settings_path, self._settings)
@@ -671,8 +673,8 @@ class Api:
             ram=s["ram_mb"] // 1024,
             offline_name=s.get("offline_name", "Player"),
             prefer_offline=bool(s.get("prefer_offline")),
-            server_host=s.get("server_host", ""),
-            server_port=s.get("server_port", 25565),
+            server_host=self._official_server()[0],
+            server_port=self._official_server()[1],
             jvm_args=s.get("jvm_args", ""),
             resolution_w=s.get("resolution_w", 1920),
             resolution_h=s.get("resolution_h", 1080),

@@ -347,11 +347,10 @@ body.paused *{animation-play-state:paused!important}
         <input type="range" id="ram2" min="2" max="16" value="6" aria-label="Pamięć RAM">
         <hr>
         <div class="field">
-          <label>Serwer (Dołącz do serwera)</label>
-          <div style="display:flex;gap:8px">
-            <input type="text" id="serverHost" placeholder="play.example.com" style="flex:1">
-            <input type="text" id="serverPort" placeholder="25565" style="width:90px">
-          </div>
+          <label>Oficjalny serwer</label>
+          <div class="row"><span>Adres</span><b id="serverHostLabel">—</b></div>
+          <div class="row"><span>Port</span><b id="serverPortLabel">—</b></div>
+          <p class="hint">Serwer jest ustawiony w launcher_config.json (IP / PORT) i nie da się go zmienić w launcherze.</p>
         </div>
         <div class="field">
           <label>Rozdzielczość</label>
@@ -564,7 +563,7 @@ function render() {
   $("play").classList.toggle("offline-btn", offline && !signed && !state.running);
   $("play").classList.toggle("running", !!state.running);
   if ($("join")) {
-    $("join").disabled = state.busy || state.running || !(signed || offline) || !state.server_host;
+    $("join").disabled = state.busy || state.running || !(signed || offline) || !state.server_host || String(state.server_host).startsWith("PUT_");
   }
   if ($("cinemaPlay")) {
     $("cinemaPlay").disabled = state.busy || state.running || !(signed || offline);
@@ -662,8 +661,14 @@ window.ui = {
       if (k in changes) state[k] = changes[k];
     }
     if ("theme" in changes) applyTheme(changes.theme);
-    if ("server_host" in changes && $("serverHost")) $("serverHost").value = changes.server_host || "";
-    if ("server_port" in changes && $("serverPort")) $("serverPort").value = changes.server_port || 25565;
+    if ("server_host" in changes) {
+      state.server_host = changes.server_host || "";
+      if ($("serverHostLabel")) $("serverHostLabel").textContent = state.server_host || "—";
+    }
+    if ("server_port" in changes) {
+      state.server_port = changes.server_port || 25565;
+      if ($("serverPortLabel")) $("serverPortLabel").textContent = state.server_port;
+    }
     if ("jvm_args" in changes && $("jvmArgs")) $("jvmArgs").value = changes.jvm_args || "";
     if ("resolution_w" in changes && $("resW")) $("resW").value = changes.resolution_w || 1920;
     if ("resolution_h" in changes && $("resH")) $("resH").value = changes.resolution_h || 1080;
@@ -724,14 +729,11 @@ on("cinemaSkip", () => {
 });
 on("join", () => {
   const a = api(); if (!a) return;
-  const host = ($("serverHost") && $("serverHost").value || state.server_host || "").trim();
-  const port = ($("serverPort") && $("serverPort").value) || state.server_port || 25565;
-  if (!host) {
-    dialog("Brak serwera", "Wpisz adres serwera w zakładce Ustawienia (np. play.example.com) i spróbuj ponownie.");
+  if (!state.server_host || String(state.server_host).startsWith("PUT_")) {
+    dialog("Brak serwera", "Oficjalny serwer nie jest skonfigurowany (IP/PORT w launcher_config.json).");
     return;
   }
-  state.server_host = host;
-  a.join_server(+$("ram").value, host, port);
+  a.join_server(+$("ram").value);
 });
 on("account", () => {
   const a = api(); if (!a) return;
@@ -781,8 +783,6 @@ on("saveSettings", () => {
   const a = api(); if (!a) return;
   a.save_settings({
     ram_gb: +$("ram2").value,
-    server_host: $("serverHost").value,
-    server_port: $("serverPort").value,
     jvm_args: $("jvmArgs").value,
     resolution_w: $("resW").value,
     resolution_h: $("resH").value,

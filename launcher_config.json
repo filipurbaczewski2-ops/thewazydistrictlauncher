@@ -4,5 +4,7 @@
   "client_id": "643daba0-cb74-4937-b7a4-37d0d8d47a4b",
   "redirect_port": 53682,
   "manifest_url": "https://github.com/filipurbaczewski2-ops/thewazydistrictlauncher/releases/latest/download/manifest.json",
-  "discord_client_id": "1583228862450372650"
+  "discord_client_id": "1583228862450372650",
+  "IP": "PUT_SERVER_IP_HERE",
+  "PORT": 25565
 }
