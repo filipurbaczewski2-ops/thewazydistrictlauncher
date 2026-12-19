@@ -83,14 +83,26 @@ class Api:
 
     def _account(self) -> None:
         if self._session:
-            self._update(account=self._session["name"], offline=False,
-                         offline_name=self._settings.get("offline_name", "Player"))
+            self._update(
+                account=self._session["name"],
+                uuid=self._session.get("uuid") or "",
+                offline=False,
+                offline_name=self._settings.get("offline_name", "Player"),
+            )
         elif self._offline:
-            self._update(account=self._offline["name"], offline=True,
-                         offline_name=self._offline["name"])
+            self._update(
+                account=self._offline["name"],
+                uuid=self._offline.get("uuid") or "",
+                offline=True,
+                offline_name=self._offline["name"],
+            )
         else:
-            self._update(account=None, offline=False,
-                         offline_name=self._settings.get("offline_name", "Player"))
+            self._update(
+                account=None,
+                uuid="",
+                offline=False,
+                offline_name=self._settings.get("offline_name", "Player"),
+            )
 
     def _run(self, task) -> None:
         with self._lock:
@@ -427,8 +439,10 @@ class Api:
 
     def _cinematic_play(self, ram_mb, offline=False, join=False):
         self._update(cinematic=True, cinematic_stage="boot", cinematic_detail="Inicjalizacja...")
-        time.sleep(0.35)
+        time.sleep(0.25)
         original_status = self._status
+        hidden_hwnd = {"hwnd": None}
+        stop_watch = threading.Event()
 
         def cstatus(msg):
             original_status(msg)
@@ -442,71 +456,101 @@ class Api:
                 stage = "mods"
             self._update(cinematic_stage=stage, cinematic_detail=msg)
 
+        def hide_watcher():
+            """Hide the game window the instant it appears (poll ~10x/s)."""
+            while not stop_watch.is_set():
+                proc = self._game_proc
+                pid = proc.pid if proc and proc.poll() is None else None
+                hwnd = None
+                if pid:
+                    hwnd = game.find_minecraft_window(pid, include_hidden=True)
+                    if not hwnd:
+                        for h in game.find_windows_for_pid(pid):
+                            hwnd = h
+                            break
+                if not hwnd:
+                    hwnd = game.find_minecraft_window(None, include_hidden=True)
+                if hwnd:
+                    game.hide_window(hwnd)
+                    hidden_hwnd["hwnd"] = int(hwnd)
+                    self._update(
+                        cinematic_stage="wait_window",
+                        cinematic_detail="Okno gry ukryte — ładowanie w tle...",
+                    )
+                time.sleep(0.1)
+
         self._status = cstatus
+        watcher = threading.Thread(target=hide_watcher, daemon=True)
+        watcher.start()
         try:
-            self._play(ram_mb, offline=offline, join=join)
+            # Return from launch immediately so the watcher can hide the window ASAP
+            self._play(ram_mb, offline=offline, join=join, stable_wait=0.5)
         finally:
             self._status = original_status
 
-        # Hide the game window as soon as it appears so it doesn't flash on screen
-        self._update(cinematic_stage="wait_window", cinematic_detail="Przygotowanie okna gry (ukryte)...")
-        hwnd = None
-        hidden = set()
-        pid = self._game_proc.pid if self._game_proc else None
-        for i in range(90):  # up to ~45s
+        # Wait until we have a hwnd (or timeout / process death)
+        self._update(cinematic_stage="wait_window", cinematic_detail="Oczekiwanie na okno Minecraft...")
+        hwnd = hidden_hwnd.get("hwnd")
+        for _ in range(200):  # up to 20s
             if not self._is_running():
+                stop_watch.set()
                 self._update(cinematic=False, cinematic_stage="error",
                              cinematic_detail="Minecraft zakończył się przed otwarciem okna.")
                 return
-            hwnd = game.find_minecraft_window(pid)
-            if hwnd and int(hwnd) not in hidden:
+            hwnd = hidden_hwnd.get("hwnd") or game.find_minecraft_window(
+                self._game_proc.pid if self._game_proc else None, include_hidden=True
+            )
+            if hwnd:
                 game.hide_window(hwnd)
-                hidden.add(int(hwnd))
-                self._update(cinematic_detail="Okno gry wykryte — ładowanie w tle...")
-            # Prefer a stable hidden window; keep polling a bit after first see
-            if hwnd and i > 6:
-                # give the client a moment to finish first paint while hidden
+                hidden_hwnd["hwnd"] = int(hwnd)
                 break
-            time.sleep(0.5)
-        else:
-            if not hwnd:
-                self._update(cinematic_stage="handoff",
-                             cinematic_detail="Nie znaleziono okna — gra działa w tle.")
-                time.sleep(1.0)
-                self._update(cinematic=False)
-                return
+            time.sleep(0.1)
 
-        # Extra settle time while still hidden
-        for _ in range(6):
+        if not hwnd:
+            stop_watch.set()
+            self._update(cinematic_stage="handoff",
+                         cinematic_detail="Nie znaleziono okna — gra działa w tle.")
+            time.sleep(1.0)
+            self._update(cinematic=False)
+            return
+
+        # Keep hidden a bit while the client finishes booting
+        self._update(cinematic_detail="Ładowanie ukończone — przygotowanie obrazu...")
+        for _ in range(15):
             if not self._is_running():
+                stop_watch.set()
                 self._update(cinematic=False, cinematic_stage="error",
                              cinematic_detail="Minecraft zakończył się podczas ładowania.")
                 return
-            # re-hide if the client re-showed itself
-            hwnd = game.find_minecraft_window(pid) or hwnd
-            if hwnd:
-                game.hide_window(hwnd)
-            time.sleep(0.4)
+            h = hidden_hwnd.get("hwnd") or hwnd
+            if h:
+                game.hide_window(h)
+            time.sleep(0.2)
 
+        stop_watch.set()
+        hwnd = hidden_hwnd.get("hwnd") or hwnd
         self._update(cinematic_stage="handoff", cinematic_detail="Odsłanianie Minecraft...")
-        time.sleep(0.45)
+        time.sleep(0.4)
         try:
-            if hwnd:
-                game.make_borderless_fullscreen(hwnd)
-                game.show_window(hwnd)
-                game.focus_window(hwnd)
+            game.make_borderless_fullscreen(hwnd)
+            game.show_window(hwnd)
+            game.focus_window(hwnd)
+            # ensure shown again if something stole focus
+            time.sleep(0.3)
+            game.show_window(hwnd)
+            game.focus_window(hwnd)
         except Exception:
             logging.debug("cinematic handoff", exc_info=True)
 
-        # Let the UI play the exit transition, then minimize launcher
-        time.sleep(0.9)
+        time.sleep(0.7)
         self._update(cinematic=False, cinematic_stage="done")
-        time.sleep(0.55)
+        time.sleep(0.5)
         try:
             if self._window:
                 self._window.minimize()
         except Exception:
             pass
+
 
     def set_fullscreen_launcher(self, enabled: bool = True):
         if not self._window:
@@ -712,7 +756,7 @@ class Api:
             last_installed = installed
             time.sleep(2.0)
 
-    def _play(self, ram_mb, force=False, start=True, offline=False, join=False):
+    def _play(self, ram_mb, force=False, start=True, offline=False, join=False, stable_wait=10.0):
         manifest = self._manifest()
         pack = manifest["pack"] if manifest else {}
         session = None
@@ -768,6 +812,7 @@ class Api:
             version_id, self._game_dir, session, ram_mb, self._config, pack,
             server=host or None, port=port, extra_jvm=extra_jvm,
             resolution=res, fullscreen=fullscreen,
+            stable_wait=stable_wait,
         )
         prio = self._settings.get("process_priority") or "high"
         if prio != "normal":

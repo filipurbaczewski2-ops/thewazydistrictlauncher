@@ -142,7 +142,8 @@ def is_installed(game_dir: Path, pack: dict | None = None) -> bool:
 
 def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: dict, pack: dict,
            server: str | None = None, port: int | None = None, extra_jvm: list | None = None,
-           resolution: tuple[int, int] | None = None, fullscreen: bool = False):
+           resolution: tuple[int, int] | None = None, fullscreen: bool = False,
+           stable_wait: float = 10.0):
     """Launch Minecraft. session may be online (Microsoft) or offline (testing).
 
     Offline sessions (token missing / "0" or offline=True) start the game without
@@ -188,11 +189,13 @@ def launch(version_id: str, game_dir: Path, session: dict, ram_mb: int, config: 
     with open(log_path, "wb") as log:
         process = subprocess.Popen(args, cwd=game_dir, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
     # Catch immediate crashes (bad mod, too much RAM...)
-    for _ in range(20):
+    # stable_wait=0 → return immediately (cinematic mode polls the window itself)
+    loops = int(max(0.0, stable_wait) / 0.5)
+    for _ in range(loops):
         if process.poll() is not None:
             break
         time.sleep(0.5)
-    if process.poll() not in (None, 0):
+    if loops and process.poll() not in (None, 0):
         raise LauncherError(f"Minecraft zamknął się z błędem. Szczegóły w logu:\n{log_path}")
     return process
 
@@ -261,8 +264,12 @@ def optimizer_jvm(profile: str, ram_mb: int, preallocate: bool) -> list[str]:
     return flags
 
 
-def find_minecraft_window(pid: int | None = None):
-    """Return HWND of a visible Minecraft/LWJGL window, optionally matching pid."""
+def find_minecraft_window(pid: int | None = None, include_hidden: bool = True):
+    """Return HWND of a Minecraft/LWJGL window.
+
+    include_hidden=True is required after we SW_HIDE the window — otherwise we
+    can never find it again to show it.
+    """
     if sys.platform != "win32":
         return None
     import ctypes
@@ -272,29 +279,67 @@ def find_minecraft_window(pid: int | None = None):
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
 
     def cb(hwnd, _lp):
-        if not user32.IsWindowVisible(hwnd):
+        if not include_hidden and not user32.IsWindowVisible(hwnd):
+            return True
+        # Skip tool windows / invisible owner-less noise when possible
+        if not user32.IsWindow(hwnd):
             return True
         length = user32.GetWindowTextLengthW(hwnd)
-        if length < 1:
-            return True
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value
+        title = ""
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        class_name = cls.value or ""
         low = title.lower()
-        if "minecraft" in low or "lwjgl" in low or "twd" in low:
-            if pid:
-                proc_id = wintypes.DWORD()
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
-                # accept window if pid matches process or any child-ish title match
-                if proc_id.value and proc_id.value != pid:
-                    # still accept "Minecraft*" titles — JVM may host on different pid in rare cases
-                    if "minecraft" not in low:
-                        return True
-            found.append(hwnd)
+        clow = class_name.lower()
+        match = (
+            "minecraft" in low
+            or "lwjgl" in low
+            or "twd" in low
+            or "glfw" in clow
+            or "lwjgl" in clow
+            or "sunawt" in clow  # older Java
+        )
+        if not match:
+            return True
+        if pid:
+            proc_id = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
+            if proc_id.value and proc_id.value != int(pid):
+                # Also accept child processes of the java launcher tree by title
+                if "minecraft" not in low and "lwjgl" not in low:
+                    return True
+        found.append(hwnd)
         return True
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
     return found[0] if found else None
+
+
+def find_windows_for_pid(pid: int):
+    """All top-level windows owned by pid (visible or not)."""
+    if sys.platform != "win32" or not pid:
+        return []
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lp):
+        proc_id = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
+        if proc_id.value == int(pid):
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found
 
 
 def hide_window(hwnd) -> None:

@@ -460,7 +460,7 @@ const $ = id => document.getElementById(id);
 const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
 const api = () => window.pywebview && window.pywebview.api;
 const state = {
-  account: null, offline: false, offline_name: "Player",
+  account: null, uuid: "", offline: false, offline_name: "Player",
   busy: true, progress: null, prefer_offline: false,
   versions: null, installed: false, running: false,
   server_host: "", server_port: 25565, jvm_args: "",
@@ -592,22 +592,43 @@ function render() {
 
   if (signed) {
     if ($("skinHint")) $("skinHint").textContent = "Oficjalna skórka z konta Microsoft. Zmień ją na minecraft.net lub w launcherze oficjalnym.";
+    const id = (state.uuid || state.account || "").replace(/-/g, "");
+    const bodyUrls = [
+      "https://mc-heads.net/body/" + encodeURIComponent(id) + "/150",
+      "https://crafthead.net/body/" + encodeURIComponent(id),
+      "https://minotar.net/armor/body/" + encodeURIComponent(state.account) + "/150.png",
+      "https://crafatar.com/renders/body/" + encodeURIComponent(id) + "?overlay&scale=6"
+    ];
+    const headUrls = [
+      "https://mc-heads.net/avatar/" + encodeURIComponent(id) + "/48",
+      "https://crafthead.net/avatar/" + encodeURIComponent(id) + "/48",
+      "https://minotar.net/helm/" + encodeURIComponent(state.account) + "/48.png",
+      "https://crafatar.com/avatars/" + encodeURIComponent(id) + "?overlay&size=48"
+    ];
+    const loadFallback = (img, urls, i) => {
+      if (!img || i >= urls.length) {
+        if (img) img.style.display = "none";
+        return;
+      }
+      img.onerror = () => loadFallback(img, urls, i + 1);
+      img.onload = () => { img.style.display = "block"; };
+      img.src = urls[i];
+    };
     if ($("skinImg")) {
-      $("skinImg").src = "https://crafatar.com/renders/body/" + encodeURIComponent(state.account) + "?overlay&scale=6";
       $("skinImg").style.display = "block";
+      loadFallback($("skinImg"), bodyUrls, 0);
     }
     if ($("skinPlaceholder")) $("skinPlaceholder").style.display = "none";
     const head = document.createElement("img");
-    head.src = "https://crafatar.com/avatars/" + encodeURIComponent(state.account) + "?overlay&size=48";
     head.alt = "";
-    head.onerror = () => head.remove();
+    loadFallback(head, headUrls, 0);
     $("avatar").textContent = "";
     $("avatar").appendChild(head);
   } else {
     if ($("skinHint")) $("skinHint").textContent = offline
       ? "Tryb offline aktywny. Nazwa gracza jest używana tylko lokalnie. Serwery online-mode odrzucą tę sesję."
       : "Zaloguj się kontem Microsoft, aby zobaczyć skórkę, albo włącz tryb offline do testów.";
-    if ($("skinImg")) $("skinImg").style.display = "none";
+    if ($("skinImg")) { $("skinImg").removeAttribute("src"); $("skinImg").style.display = "none"; }
     if ($("skinPlaceholder")) {
       $("skinPlaceholder").style.display = "block";
       $("skinPlaceholder").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
@@ -656,6 +677,8 @@ window.ui = {
     }
     if ("ram" in changes) setRam(changes.ram);
     if ("offline_name" in changes) state.offline_name = changes.offline_name;
+    if ("uuid" in changes) state.uuid = changes.uuid || "";
+    if ("account" in changes) state.account = changes.account;
     if ("prefer_offline" in changes) state.prefer_offline = changes.prefer_offline;
     for (const k of ["installed","running","server_host","server_port","jvm_args","resolution_w","resolution_h","fullscreen","theme"]) {
       if (k in changes) state[k] = changes[k];
