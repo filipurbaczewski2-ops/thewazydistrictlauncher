@@ -6,7 +6,7 @@ from pathlib import Path
 
 import requests
 
-from .common import LAUNCHER_VERSION, download
+from .common import LAUNCHER_VERSION, NEOFORGE_VERSION, download
 
 # Dedicated release tag produced by .github/workflows/build.yml (not the modpack tag)
 LAUNCHER_RELEASE_TAG = "launcher-latest"
@@ -152,8 +152,12 @@ def launcher_update_info(pack_manifest: dict | None = None, config: dict | None 
         remote_pack = {
             "name": pack.get("name"),
             "version": pack.get("version"),
-            "neoforge": pack.get("neoforge"),
+            # Manifest may omit neoforge — fall back to the launcher default
+            "neoforge": pack.get("neoforge") or NEOFORGE_VERSION,
         }
+    else:
+        # Still show the default NeoForge version even without a manifest
+        remote_pack = {"name": None, "version": None, "neoforge": NEOFORGE_VERSION}
 
     return {
         "local_launcher": local,

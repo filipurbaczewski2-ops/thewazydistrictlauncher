@@ -8,12 +8,14 @@ import webbrowser
 
 import requests
 
-from core import game, modpack, updater
+from pathlib import Path
+
+from core import game, modpack, updater, windows_setup
 from core.discord_rpc import DiscordRPC
 from core.auth import Auth
-from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, LauncherError, data_dir,
-                         fetch_manifest, load_config, offline_uuid, read_json, resource_dir,
-                         write_json)
+from core.common import (LAUNCHER_VERSION, MINECRAFT_VERSION, NEOFORGE_VERSION, LauncherError,
+                         data_dir, fetch_manifest, load_config, offline_uuid, read_json,
+                         resource_dir, write_json)
 
 
 class Api:
@@ -21,13 +23,21 @@ class Api:
 
     def __init__(self):
         self._config = load_config()
-        self._home = data_dir(self._config["folder_name"])
+        # Temporary home to read settings (may point game dir elsewhere)
+        bootstrap_home = data_dir(self._config["folder_name"])
+        bootstrap_settings = read_json(bootstrap_home / "settings.json", {})
+        custom_home = (bootstrap_settings.get("game_home") or "").strip()
+        if custom_home:
+            self._home = Path(custom_home)
+            self._home.mkdir(parents=True, exist_ok=True)
+        else:
+            self._home = bootstrap_home
         self._game_dir = self._home / "game"
         self._game_dir.mkdir(exist_ok=True)
         logging.basicConfig(filename=self._home / "launcher.log", level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
         self._settings_path = self._home / "settings.json"
-        self._settings = read_json(self._settings_path, {
+        _defaults = {
             "ram_mb": 6144,
             "offline_name": "Player",
             "prefer_offline": False,
@@ -48,7 +58,29 @@ class Api:
             "opt_fast_graphics": True,
             "opt_render_distance": 12,
             "opt_simulation_distance": 8,
-        })
+            # Setup / install
+            "setup_done": False,
+            "install_as_app": False,
+            "app_install_dir": "",
+            "game_home": "",
+            "autostart": False,
+            "neoforge_preference": "recommended",  # recommended | latest
+            "use_recommended_options": True,
+            "render_api": "vulkan",                # vulkan | opengl
+            "graphics_preset": "high",             # low|medium|high|ultra (one-time)
+            "graphics_preset_applied": False,
+        }
+        loaded = read_json(self._settings_path, {})
+        self._settings = {**_defaults, **loaded}
+        # Existing installs: skip wizard if game already present and setup_done was never set
+        if "setup_done" not in loaded:
+            already = (self._game_dir / "pack_state.json").is_file() or (self._game_dir / "versions").is_dir()
+            self._settings["setup_done"] = already
+            if already:
+                try:
+                    write_json(self._settings_path, self._settings)
+                except Exception:
+                    pass
         self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
                           self._home / "account.dat")
         self._session = None          # online Microsoft session
@@ -62,6 +94,7 @@ class Api:
         self._watch_stop = threading.Event()
         self._rpc = DiscordRPC(self._config.get("discord_client_id"))
         self._maximized = False
+        self._start_minimized = "--minimized" in sys.argv
 
     # ---------- messages to the interface ----------
     def _js(self, function: str, value) -> None:
@@ -143,14 +176,29 @@ class Api:
             version=LAUNCHER_VERSION,
             installed=self._is_installed(),
             running=self._is_running(),
+            setup_needed=not bool(self._settings.get("setup_done")),
+            defaults={
+                "app_install_dir": str(windows_setup.default_program_files()),
+                "game_home": str(windows_setup.default_game_dir(self._config["folder_name"])),
+                "neoforge_recommended": NEOFORGE_VERSION,
+            },
         )
+        if self._start_minimized and self._window:
+            try:
+                self._window.minimize()
+            except Exception:
+                pass
         if not self._started:
             self._started = True
             try:
                 self._rpc.connect()
             except Exception:
                 logging.exception("discord rpc")
-            self._run(self._startup)
+            # Skip normal startup checks until setup is finished
+            if self._settings.get("setup_done"):
+                self._run(self._startup)
+            else:
+                self._status("Dokończ konfigurację startową.")
             threading.Thread(target=self._watch_game, daemon=True).start()
 
     def login(self):
@@ -327,6 +375,116 @@ class Api:
         if self._window:
             self._window.destroy()
 
+    # ---------- first-run setup ----------
+    def pick_folder(self, title: str = "Wybierz folder"):
+        """Open a native folder picker; returns path string or empty."""
+        return windows_setup.pick_folder(title) or ""
+
+    def get_setup_defaults(self):
+        return {
+            "app_install_dir": str(windows_setup.default_program_files()),
+            "game_home": str(windows_setup.default_game_dir(self._config["folder_name"])),
+            "neoforge_recommended": NEOFORGE_VERSION,
+            "autostart": bool(self._settings.get("autostart")),
+            "setup_done": bool(self._settings.get("setup_done")),
+        }
+
+    def complete_setup(self, data: dict):
+        """Apply first-run choices and mark setup as done."""
+        self._run(lambda: self._complete_setup(data or {}))
+
+    def set_autostart(self, enabled: bool):
+        """Toggle Windows autostart (also available from Ustawienia)."""
+        enabled = bool(enabled)
+        self._settings["autostart"] = enabled
+        write_json(self._settings_path, self._settings)
+        try:
+            exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
+            windows_setup.set_autostart(enabled, exe=exe, minimized=True)
+        except Exception:
+            logging.exception("autostart")
+        self._push_settings()
+        self._status("Autostart włączony." if enabled else "Autostart wyłączony.")
+
+    def _complete_setup(self, data: dict):
+        self._status("Zapisywanie konfiguracji...")
+        s = self._settings
+
+        # 1. Install as Windows app
+        install_as_app = bool(data.get("install_as_app"))
+        app_dir = (data.get("app_install_dir") or "").strip()
+        s["install_as_app"] = install_as_app
+        s["app_install_dir"] = app_dir
+        if install_as_app and app_dir and getattr(sys, "frozen", False):
+            try:
+                self._status("Instalowanie launchera jako aplikacji...")
+                windows_setup.install_as_app(Path(app_dir))
+            except Exception as exc:
+                logging.exception("install_as_app")
+                self._status(f"Instalacja aplikacji nie powiodła się: {exc}")
+
+        # 2. Game home directory
+        game_home = (data.get("game_home") or "").strip()
+        if game_home:
+            new_home = Path(game_home)
+            new_home.mkdir(parents=True, exist_ok=True)
+            s["game_home"] = str(new_home)
+            # Migrate settings path if home changes
+            self._home = new_home
+            self._game_dir = self._home / "game"
+            self._game_dir.mkdir(exist_ok=True)
+            self._settings_path = self._home / "settings.json"
+            # Keep account next to the new home
+            self._auth = Auth(self._config["client_id"], self._config["redirect_port"],
+                              self._home / "account.dat")
+
+        # 3. Autostart
+        autostart = bool(data.get("autostart"))
+        s["autostart"] = autostart
+        try:
+            exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
+            windows_setup.set_autostart(autostart, exe=exe, minimized=True)
+        except Exception:
+            logging.exception("autostart setup")
+
+        # 4. NeoForge preference
+        nf = (data.get("neoforge_preference") or "recommended").lower()
+        if nf not in ("recommended", "latest"):
+            nf = "recommended"
+        s["neoforge_preference"] = nf
+
+        # 5. Recommended options
+        use_rec = bool(data.get("use_recommended_options", True))
+        s["use_recommended_options"] = use_rec
+
+        # 6. Render API
+        api = (data.get("render_api") or "vulkan").lower()
+        if api not in ("vulkan", "opengl"):
+            api = "vulkan"
+        s["render_api"] = api
+
+        # 7. Graphics preset (one-time)
+        preset = (data.get("graphics_preset") or "high").lower()
+        if preset not in ("low", "medium", "high", "ultra"):
+            preset = "high"
+        s["graphics_preset"] = preset
+
+        s["setup_done"] = True
+        write_json(self._settings_path, s)
+
+        # Apply graphics preset + render API once into options.txt
+        try:
+            game.apply_graphics_preset(self._game_dir, preset, render_api=api)
+            s["graphics_preset_applied"] = True
+            write_json(self._settings_path, s)
+        except Exception:
+            logging.exception("graphics preset")
+
+        self._push_settings()
+        self._update(setup_needed=False)
+        self._status("Konfiguracja zapisana. Sprawdzanie aktualizacji...")
+        self._startup()
+
     def save_settings(self, data: dict):
         """Persist launcher settings from the UI."""
         s = self._settings
@@ -384,6 +542,14 @@ class Api:
                 s["opt_simulation_distance"] = max(2, min(32, int(data["opt_simulation_distance"])))
             except (TypeError, ValueError):
                 pass
+        if "autostart" in data:
+            enabled = bool(data["autostart"])
+            s["autostart"] = enabled
+            try:
+                exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
+                windows_setup.set_autostart(enabled, exe=exe, minimized=True)
+            except Exception:
+                logging.exception("autostart toggle")
         write_json(self._settings_path, s)
         self._push_settings()
         return True
@@ -734,6 +900,12 @@ class Api:
             opt_fast_graphics=bool(s.get("opt_fast_graphics", True)),
             opt_render_distance=int(s.get("opt_render_distance") or 12),
             opt_simulation_distance=int(s.get("opt_simulation_distance") or 8),
+            autostart=bool(s.get("autostart")),
+            setup_done=bool(s.get("setup_done")),
+            render_api=s.get("render_api", "vulkan"),
+            graphics_preset=s.get("graphics_preset", "high"),
+            use_recommended_options=bool(s.get("use_recommended_options", True)),
+            game_home=str(self._home),
             installed=self._is_installed(),
             running=self._is_running(),
         )
@@ -771,9 +943,23 @@ class Api:
                 if not self._session:
                     raise LauncherError("Sesja wygasła. Zaloguj się ponownie lub użyj trybu offline.")
                 session = self._session
+        # Honour NeoForge preference from setup (latest tries manifest value; recommended pins default)
+        if pack and self._settings.get("neoforge_preference") == "recommended":
+            pack = dict(pack)
+            pack["neoforge"] = pack.get("neoforge") or NEOFORGE_VERSION
         version_id = game.ensure_installed(pack, self._game_dir, self._status, self._progress)
         if manifest:
-            modpack.sync(pack, self._game_dir, self._status, self._progress, force=force)
+            modpack.sync(
+                pack, self._game_dir, self._status, self._progress, force=force,
+                use_recommended_options=bool(self._settings.get("use_recommended_options", True)),
+            )
+        # Re-apply render API preference (safe merge; does not reset graphics preset)
+        try:
+            game.apply_mc_options(self._game_dir, {
+                "render_api": self._settings.get("render_api", "vulkan"),
+            })
+        except Exception:
+            logging.exception("render_api apply")
         self._update(installed=True)
         if not start:
             done = ("Gra i paczka modów są zainstalowane." if manifest

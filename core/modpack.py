@@ -63,8 +63,13 @@ def _remove_extra_mods(game_dir: Path, wanted: set) -> None:
             os.replace(jar, aside / jar.name)
 
 
-def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, force=False) -> None:
-    """Install or update the pack. `pack` is the "pack" object from manifest.json."""
+def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, force=False,
+         use_recommended_options: bool = True) -> None:
+    """Install or update the pack. `pack` is the "pack" object from manifest.json.
+
+    use_recommended_options=False skips writing options.txt from the pack so the
+    player's (or setup-preset) options stay intact.
+    """
     state_path = game_dir / "pack_state.json"
     state = read_json(state_path, {})
     strict = pack.get("strict_mods", True)
@@ -80,12 +85,13 @@ def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, fo
 
     status("Instalowanie modów i konfiguracji...")
     keep = set(DEFAULT_KEEP) | set(pack.get("keep", []))
+    if not use_recommended_options:
+        keep |= {"options.txt", "optionsof.txt", "optionsshaders.txt"}
     old_files = state.get("files", {})
     new_files = {}
     root = game_dir.resolve()
     with zipfile.ZipFile(zip_path) as archive:
         entries = _entries(archive)
-        # Remove what the previous version installed and this one no longer has
         for name in old_files:
             if name not in entries and name not in keep:
                 target = (game_dir / name).resolve()
@@ -95,6 +101,10 @@ def sync(pack: dict, game_dir: Path, status=lambda text: None, progress=None, fo
             target = game_dir / name
             if not target.resolve().is_relative_to(root):
                 raise LauncherError(f"Niebezpieczna ścieżka w paczce modów: {name}")
+            if name in ("options.txt", "optionsof.txt", "optionsshaders.txt") and not use_recommended_options:
+                if target.exists():
+                    new_files[name] = sha256_file(target)
+                continue
             if name in keep and target.exists():
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)

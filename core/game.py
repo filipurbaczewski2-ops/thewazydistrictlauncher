@@ -216,11 +216,68 @@ def set_priority(process: subprocess.Popen, level: str = "high") -> None:
         pass
 
 
-def apply_mc_options(game_dir: Path, opts: dict) -> None:
-    """Merge lightweight performance tweaks into Minecraft options.txt."""
-    if not opts:
-        return
-    path = game_dir / "options.txt"
+# One-time graphics presets applied during setup (not re-applied on every launch)
+GRAPHICS_PRESETS = {
+    "low": {
+        "graphicsMode": "fast",
+        "particles": "minimal",
+        "entityShadows": "false",
+        "cloudStatus": "false",
+        "biomeBlendRadius": "1",
+        "entityDistanceScaling": "0.5",
+        "renderDistance": "6",
+        "simulationDistance": "4",
+        "ao": "false",
+        "enableVsync": "false",
+        "maxFps": "60",
+        "mipmapLevels": "0",
+    },
+    "medium": {
+        "graphicsMode": "fast",
+        "particles": "decreased",
+        "entityShadows": "true",
+        "cloudStatus": "fast",
+        "biomeBlendRadius": "2",
+        "entityDistanceScaling": "0.75",
+        "renderDistance": "10",
+        "simulationDistance": "6",
+        "ao": "true",
+        "enableVsync": "false",
+        "maxFps": "120",
+        "mipmapLevels": "2",
+    },
+    "high": {
+        "graphicsMode": "fancy",
+        "particles": "all",
+        "entityShadows": "true",
+        "cloudStatus": "fancy",
+        "biomeBlendRadius": "3",
+        "entityDistanceScaling": "1.0",
+        "renderDistance": "14",
+        "simulationDistance": "8",
+        "ao": "true",
+        "enableVsync": "false",
+        "maxFps": "240",
+        "mipmapLevels": "4",
+    },
+    "ultra": {
+        "graphicsMode": "fancy",
+        "particles": "all",
+        "entityShadows": "true",
+        "cloudStatus": "fancy",
+        "biomeBlendRadius": "5",
+        "entityDistanceScaling": "1.25",
+        "renderDistance": "20",
+        "simulationDistance": "12",
+        "ao": "true",
+        "enableVsync": "false",
+        "maxFps": "0",
+        "mipmapLevels": "4",
+    },
+}
+
+
+def _read_options(path: Path) -> dict:
     current = {}
     if path.is_file():
         try:
@@ -230,9 +287,23 @@ def apply_mc_options(game_dir: Path, opts: dict) -> None:
                     current[k.strip()] = v.strip()
         except Exception:
             pass
-    mapping = {
-        "vsync": ("maxFps", None),  # handled below
-    }
+    return current
+
+
+def _write_options(path: Path, current: dict) -> None:
+    try:
+        lines = [f"{k}:{v}" for k, v in sorted(current.items())]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def apply_mc_options(game_dir: Path, opts: dict) -> None:
+    """Merge lightweight performance tweaks into Minecraft options.txt."""
+    if not opts:
+        return
+    path = game_dir / "options.txt"
+    current = _read_options(path)
     if "vsync" in opts:
         current["enableVsync"] = "true" if opts["vsync"] else "false"
     if "max_fps" in opts and opts["max_fps"]:
@@ -248,11 +319,27 @@ def apply_mc_options(game_dir: Path, opts: dict) -> None:
         current["renderDistance"] = str(int(opts["render_distance"]))
     if "simulation_distance" in opts and opts["simulation_distance"]:
         current["simulationDistance"] = str(int(opts["simulation_distance"]))
-    try:
-        lines = [f"{k}:{v}" for k, v in sorted(current.items())]
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    except Exception:
-        pass
+    if "render_api" in opts:
+        api = str(opts["render_api"]).lower()
+        if api in ("vulkan", "opengl"):
+            current["renderer"] = "vulkan" if api == "vulkan" else "opengl"
+            current["preferVulkan"] = "true" if api == "vulkan" else "false"
+    _write_options(path, current)
+
+
+def apply_graphics_preset(game_dir: Path, preset: str, render_api: str | None = None) -> None:
+    """One-time application of a named graphics preset (+ optional render API)."""
+    preset = (preset or "high").lower()
+    values = dict(GRAPHICS_PRESETS.get(preset) or GRAPHICS_PRESETS["high"])
+    path = game_dir / "options.txt"
+    current = _read_options(path)
+    current.update(values)
+    if render_api:
+        api = render_api.lower()
+        if api in ("vulkan", "opengl"):
+            current["renderer"] = "vulkan" if api == "vulkan" else "opengl"
+            current["preferVulkan"] = "true" if api == "vulkan" else "false"
+    _write_options(path, current)
 
 
 def optimizer_jvm(profile: str, ram_mb: int, preallocate: bool) -> list[str]:

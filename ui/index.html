@@ -199,6 +199,18 @@ button:disabled{cursor:default;opacity:.55}
 .skin-box{width:120px;height:160px;border-radius:16px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);display:grid;place-items:center;overflow:hidden;flex:none}
 .skin-box img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
 .skin-info{flex:1;display:flex;flex-direction:column;gap:10px}
+/* play-tab character */
+.play-skin{display:flex;justify-content:center;margin:4px 0 2px;min-height:130px}
+.play-skin-fig{width:90px;height:130px;position:relative;transform-origin:50% 100%;
+  animation:idleBob 2.4s ease-in-out infinite}
+.play-skin-fig img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;
+  filter:drop-shadow(0 12px 18px rgba(0,0,0,.45));}
+.play-skin-fig .ph{display:grid;place-items:center;width:100%;height:100%;font-size:36px;opacity:.35}
+@keyframes idleBob{
+  0%,100%{transform:translateY(0) rotate(-1.5deg)}
+  50%{transform:translateY(-6px) rotate(1.5deg)}
+}
+@media (prefers-reduced-motion:reduce){.play-skin-fig{animation:none}}
 .hint{font-size:12px;color:var(--dim);line-height:1.5}
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font-size:12px;color:var(--dim)}
@@ -230,6 +242,33 @@ footer button:hover:not(:disabled){color:var(--cyan)}
 body.paused *{animation-play-state:paused!important}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:.01s!important}}
 @media (max-width:900px){.content{grid-template-columns:1fr}.hero{display:none}}
+
+/* ===== First-run setup wizard ===== */
+.setup{position:fixed;inset:0;z-index:60;display:none;place-items:center;background:rgba(5,1,15,.92);backdrop-filter:blur(12px)}
+.setup.open{display:grid}
+.setup-card{width:min(560px,92vw);max-height:min(90vh,720px);overflow:auto;background:linear-gradient(160deg,#1a0f3a,#120828);border:1px solid rgba(255,255,255,.14);border-radius:24px;padding:28px 28px 22px;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.setup-card h2{font-size:22px;margin-bottom:6px}
+.setup-card .sub{color:var(--dim);font-size:13px;margin-bottom:18px}
+.setup-step{display:none;flex-direction:column;gap:12px}
+.setup-step.active{display:flex}
+.setup-step label{font-size:14px;font-weight:600}
+.setup-step .hint{font-size:12px;color:var(--dim);line-height:1.45}
+.setup-step .path-row{display:flex;gap:8px}
+.setup-step .path-row input{flex:1;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#fff}
+.setup-step .choices{display:flex;flex-direction:column;gap:8px}
+.setup-step .choice{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);cursor:pointer;transition:border .2s,background .2s}
+.setup-step .choice:hover{background:rgba(255,255,255,.08)}
+.setup-step .choice.selected{border-color:var(--cyan);background:rgba(124,240,255,.08)}
+.setup-step .choice input{margin-top:3px}
+.setup-step .choice b{display:block;font-size:14px}
+.setup-step .choice small{color:var(--dim);font-size:12px}
+.setup-nav{display:flex;justify-content:space-between;gap:10px;margin-top:20px}
+.setup-nav button{padding:12px 20px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);font-weight:700;cursor:pointer}
+.setup-nav button.primary{background:linear-gradient(135deg,var(--pink),var(--violet));border:none;color:#fff}
+.setup-nav button:disabled{opacity:.4;cursor:default}
+.setup-progress{display:flex;gap:6px;margin-bottom:16px}
+.setup-progress span{flex:1;height:4px;border-radius:4px;background:rgba(255,255,255,.1)}
+.setup-progress span.on{background:linear-gradient(90deg,var(--pink),var(--cyan))}
 </style>
 </head>
 <body>
@@ -287,6 +326,12 @@ body.paused *{animation-play-state:paused!important}
           <div class="avatar" id="avatar">?</div>
           <div class="who"><small id="hello">Konto Microsoft</small><b id="name">Nie zalogowano</b></div>
           <button class="ghost" id="account" disabled>Zaloguj</button>
+        </div>
+        <div class="play-skin" id="playSkin">
+          <div class="play-skin-fig">
+            <img id="playSkinImg" alt="" style="display:none">
+            <div class="ph" id="playSkinPh">?</div>
+          </div>
         </div>
         <hr>
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText">6 GB</b></div>
@@ -401,6 +446,8 @@ body.paused *{animation-play-state:paused!important}
           <div class="row"><span>Simulation distance</span><input type="text" id="optSD" value="8" style="width:80px"></div>
           <p class="hint">Optymalizator JVM i priorytet działają przy każdym uruchomieniu. Ustawienia gry zapisują się do options.txt (możesz je potem zmienić w Minecraft).</p>
         </div>
+        <hr>
+        <label class="toggle"><input type="checkbox" id="autostartToggle"> Uruchamiać ze startem systemu <small style="color:var(--dim)">(zminimalizowany)</small></label>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="ghost main" id="saveSettings">Zapisz ustawienia</button>
           <button class="ghost" id="folder">Folder gry</button>
@@ -423,6 +470,102 @@ body.paused *{animation-play-state:paused!important}
 
 
 <div class="resize-grip" id="resizeGrip" title="Zmień rozmiar"></div>
+
+<!-- First-run setup wizard -->
+<div class="setup" id="setup" aria-hidden="true">
+  <div class="setup-card">
+    <div class="setup-progress" id="setupProgress">
+      <span class="on"></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
+    <h2 id="setupTitle">Konfiguracja</h2>
+    <p class="sub" id="setupSub">Kilka pytań, żeby dopasować launcher do Ciebie.</p>
+
+    <!-- 1 Install as app -->
+    <div class="setup-step active" data-step="0">
+      <label>Czy chcesz zainstalować launcher jako aplikację?</label>
+      <p class="hint">Launcher pojawi się w menu Start i będzie można go odinstalować jak zwykłą aplikację Windows.</p>
+      <div class="choices">
+        <label class="choice selected" data-group="installApp" data-value="yes"><input type="radio" name="installApp" value="yes" checked><div><b>Tak</b><small>Zainstaluj w tle (domyślnie LocalAppData — bez uprawnień admina)</small></div></label>
+        <label class="choice" data-group="installApp" data-value="no"><input type="radio" name="installApp" value="no"><div><b>Nie</b><small>Uruchamiaj przenośnie z bieżącego folderu</small></div></label>
+      </div>
+      <div id="appDirBlock">
+        <label style="margin-top:8px">Folder instalacji</label>
+        <div class="path-row">
+          <input type="text" id="setupAppDir" readonly>
+          <button type="button" class="ghost" id="btnPickAppDir">Wybierz…</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2 Game directory -->
+    <div class="setup-step" data-step="1">
+      <label>Gdzie chcesz zainstalować grę?</label>
+      <p class="hint">Tu trafią Minecraft, Java, modpack i ustawienia launchera (folder FriendsLauncher).</p>
+      <div class="path-row">
+        <input type="text" id="setupGameHome" readonly>
+        <button type="button" class="ghost" id="btnPickGameHome">Wybierz…</button>
+      </div>
+    </div>
+
+    <!-- 3 Autostart -->
+    <div class="setup-step" data-step="2">
+      <label>Uruchamiać ze startem systemu?</label>
+      <p class="hint">Launcher wystartuje z Windows w trybie zminimalizowanym (ikona na pasku). Możesz to zmienić później w Ustawieniach.</p>
+      <div class="choices">
+        <label class="choice" data-group="autostart" data-value="yes"><input type="radio" name="autostart" value="yes"><div><b>Tak</b><small>Dodaj do autostartu Windows</small></div></label>
+        <label class="choice selected" data-group="autostart" data-value="no"><input type="radio" name="autostart" value="no" checked><div><b>Nie</b><small>Uruchamiam ręcznie</small></div></label>
+      </div>
+    </div>
+
+    <!-- 4 NeoForge version -->
+    <div class="setup-step" data-step="3">
+      <label>Wersja NeoForge</label>
+      <p class="hint">Zalecana jest stabilna wersja przetestowana z paczką. Najnowsza bierze build z manifestu (jeśli jest).</p>
+      <div class="choices">
+        <label class="choice selected" data-group="neoforge" data-value="recommended"><input type="radio" name="neoforge" value="recommended" checked><div><b>Zalecana</b><small id="nfRecommended">—</small></div></label>
+        <label class="choice" data-group="neoforge" data-value="latest"><input type="radio" name="neoforge" value="latest"><div><b>Najnowsza</b><small>Z manifestu paczki / domyślna</small></div></label>
+      </div>
+    </div>
+
+    <!-- 5 Recommended settings -->
+    <div class="setup-step" data-step="4">
+      <label>Czy chcesz używać ustawień zalecanych?</label>
+      <p class="hint">„Tak” instaluje options.txt i configi z paczki. „Nie” pomija options.txt (configi nadal są instalowane) — <b>niezalecane</b>.</p>
+      <div class="choices">
+        <label class="choice selected" data-group="recOpts" data-value="yes"><input type="radio" name="recOpts" value="yes" checked><div><b>Tak</b><small>Zalecane — pełne ustawienia z paczki</small></div></label>
+        <label class="choice" data-group="recOpts" data-value="no"><input type="radio" name="recOpts" value="no"><div><b>Nie</b><small>Bez options.txt z paczki</small></div></label>
+      </div>
+    </div>
+
+    <!-- 6 Render engine -->
+    <div class="setup-step" data-step="5">
+      <label>Silnik renderowania</label>
+      <p class="hint">Vulkan jest zalecany (lepsza wydajność na nowszym sprzęcie). OpenGL to bezpieczny fallback.</p>
+      <div class="choices">
+        <label class="choice selected" data-group="renderApi" data-value="vulkan"><input type="radio" name="renderApi" value="vulkan" checked><div><b>Vulkan</b><small>Zalecane</small></div></label>
+        <label class="choice" data-group="renderApi" data-value="opengl"><input type="radio" name="renderApi" value="opengl"><div><b>OpenGL</b><small>Kompatybilność</small></div></label>
+      </div>
+    </div>
+
+    <!-- 7 Graphics preset -->
+    <div class="setup-step" data-step="6">
+      <label>Grafika</label>
+      <p class="hint">Ustawienia jednorazowe w options.txt. Późniejsza zmiana w grze nie zostanie nadpisana przy aktualizacji paczki.</p>
+      <div class="choices">
+        <label class="choice" data-group="gfx" data-value="low"><input type="radio" name="gfx" value="low"><div><b>Low</b><small>Maks. wydajność</small></div></label>
+        <label class="choice" data-group="gfx" data-value="medium"><input type="radio" name="gfx" value="medium"><div><b>Medium</b><small>Zbalansowane</small></div></label>
+        <label class="choice selected" data-group="gfx" data-value="high"><input type="radio" name="gfx" value="high" checked><div><b>High</b><small>Dobra jakość</small></div></label>
+        <label class="choice" data-group="gfx" data-value="ultra"><input type="radio" name="gfx" value="ultra"><div><b>Ultra</b><small>Maks. jakość</small></div></label>
+      </div>
+    </div>
+
+    <div class="setup-nav">
+      <button type="button" id="setupBack" disabled>Wstecz</button>
+      <button type="button" class="primary" id="setupNext">Dalej</button>
+    </div>
+  </div>
+</div>
+
 <div class="cinema" id="cinema" aria-hidden="true">
   <div class="cinema-bg"></div>
   <div class="cinema-ring"></div>
@@ -469,7 +612,8 @@ const state = {
   preallocate_ram: true, process_priority: "high",
   opt_mc_settings: true, opt_vsync: false, opt_max_fps: 120,
   opt_fast_graphics: true, opt_render_distance: 12, opt_simulation_distance: 8,
-  cinematic: false, cinematic_stage: "", cinematic_detail: ""
+  cinematic: false, cinematic_stage: "", cinematic_detail: "",
+  setup_needed: false, autostart: false
 };
 let shown = 0, onYes = null;
 
@@ -619,6 +763,11 @@ function render() {
       loadFallback($("skinImg"), bodyUrls, 0);
     }
     if ($("skinPlaceholder")) $("skinPlaceholder").style.display = "none";
+    if ($("playSkinImg")) {
+      $("playSkinImg").style.display = "block";
+      loadFallback($("playSkinImg"), bodyUrls, 0);
+    }
+    if ($("playSkinPh")) $("playSkinPh").style.display = "none";
     const head = document.createElement("img");
     head.alt = "";
     loadFallback(head, headUrls, 0);
@@ -632,6 +781,11 @@ function render() {
     if ($("skinPlaceholder")) {
       $("skinPlaceholder").style.display = "block";
       $("skinPlaceholder").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
+    }
+    if ($("playSkinImg")) { $("playSkinImg").removeAttribute("src"); $("playSkinImg").style.display = "none"; }
+    if ($("playSkinPh")) {
+      $("playSkinPh").style.display = "grid";
+      $("playSkinPh").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
     }
   }
 }
@@ -706,6 +860,15 @@ window.ui = {
     if ("opt_max_fps" in changes && $("optMaxFps")) $("optMaxFps").value = changes.opt_max_fps || 120;
     if ("opt_render_distance" in changes && $("optRD")) $("optRD").value = changes.opt_render_distance || 12;
     if ("opt_simulation_distance" in changes && $("optSD")) $("optSD").value = changes.opt_simulation_distance || 8;
+    if ("autostart" in changes && $("autostartToggle")) $("autostartToggle").checked = !!changes.autostart;
+    if ("setup_needed" in changes) {
+      state.setup_needed = !!changes.setup_needed;
+      if (state.setup_needed) openSetup(changes.defaults || {});
+      else closeSetup();
+    }
+    if ("defaults" in changes && state.setup_needed) {
+      applySetupDefaults(changes.defaults);
+    }
     if ("cinematic" in changes || "cinematic_stage" in changes || "cinematic_detail" in changes) {
       if ("cinematic" in changes) state.cinematic = changes.cinematic;
       if ("cinematic_stage" in changes) state.cinematic_stage = changes.cinematic_stage;
@@ -820,7 +983,8 @@ on("saveSettings", () => {
     opt_fast_graphics: $("optFastGfx") ? $("optFastGfx").checked : true,
     opt_max_fps: $("optMaxFps") ? $("optMaxFps").value : 120,
     opt_render_distance: $("optRD") ? $("optRD").value : 12,
-    opt_simulation_distance: $("optSD") ? $("optSD").value : 8
+    opt_simulation_distance: $("optSD") ? $("optSD").value : 8,
+    autostart: $("autostartToggle") ? $("autostartToggle").checked : false
   });
   state.server_host = ($("serverHost").value || "").trim();
   render();
@@ -901,6 +1065,139 @@ document.addEventListener("visibilitychange", () => document.body.classList.togg
 setRam(6); render(); applyTheme(state.theme);
 setTimeout(() => document.body.classList.add("live"), 900);
 addEventListener("pywebviewready", () => { const a = api(); if (a) a.ready(); });
+
+/* ===== Setup wizard ===== */
+const SETUP_TITLES = [
+  "Instalacja aplikacji",
+  "Folder gry",
+  "Autostart",
+  "NeoForge",
+  "Ustawienia zalecane",
+  "Silnik renderowania",
+  "Grafika"
+];
+let setupStep = 0;
+const setupData = {
+  install_as_app: true,
+  app_install_dir: "",
+  game_home: "",
+  autostart: false,
+  neoforge_preference: "recommended",
+  use_recommended_options: true,
+  render_api: "vulkan",
+  graphics_preset: "high"
+};
+
+function applySetupDefaults(d) {
+  if (!d) return;
+  if (d.app_install_dir) {
+    setupData.app_install_dir = d.app_install_dir;
+    if ($("setupAppDir")) $("setupAppDir").value = d.app_install_dir;
+  }
+  if (d.game_home) {
+    setupData.game_home = d.game_home;
+    if ($("setupGameHome")) $("setupGameHome").value = d.game_home;
+  }
+  if (d.neoforge_recommended && $("nfRecommended")) {
+    $("nfRecommended").textContent = "NeoForge " + d.neoforge_recommended;
+  }
+}
+
+function openSetup(defaults) {
+  const el = $("setup");
+  if (!el) return;
+  applySetupDefaults(defaults);
+  setupStep = 0;
+  showSetupStep(0);
+  el.classList.add("open");
+  el.setAttribute("aria-hidden", "false");
+}
+
+function closeSetup() {
+  const el = $("setup");
+  if (!el) return;
+  el.classList.remove("open");
+  el.setAttribute("aria-hidden", "true");
+}
+
+function showSetupStep(n) {
+  setupStep = n;
+  document.querySelectorAll(".setup-step").forEach(s => {
+    s.classList.toggle("active", +s.dataset.step === n);
+  });
+  const bars = document.querySelectorAll("#setupProgress span");
+  bars.forEach((b, i) => b.classList.toggle("on", i <= n));
+  if ($("setupTitle")) $("setupTitle").textContent = SETUP_TITLES[n] || "Konfiguracja";
+  if ($("setupBack")) $("setupBack").disabled = n === 0;
+  if ($("setupNext")) $("setupNext").textContent = n === SETUP_TITLES.length - 1 ? "Zakończ" : "Dalej";
+  const appBlock = $("appDirBlock");
+  if (appBlock) appBlock.style.display = setupData.install_as_app ? "" : "none";
+}
+
+function collectSetupChoice(group) {
+  const sel = document.querySelector(`.choice.selected[data-group="${group}"]`);
+  return sel ? sel.dataset.value : null;
+}
+
+function syncSetupFromUI() {
+  setupData.install_as_app = collectSetupChoice("installApp") === "yes";
+  setupData.app_install_dir = ($("setupAppDir") && $("setupAppDir").value) || setupData.app_install_dir;
+  setupData.game_home = ($("setupGameHome") && $("setupGameHome").value) || setupData.game_home;
+  setupData.autostart = collectSetupChoice("autostart") === "yes";
+  setupData.neoforge_preference = collectSetupChoice("neoforge") || "recommended";
+  setupData.use_recommended_options = collectSetupChoice("recOpts") !== "no";
+  setupData.render_api = collectSetupChoice("renderApi") || "vulkan";
+  setupData.graphics_preset = collectSetupChoice("gfx") || "high";
+}
+
+document.querySelectorAll(".setup-step .choice").forEach(c => {
+  c.addEventListener("click", () => {
+    const group = c.dataset.group;
+    document.querySelectorAll(`.choice[data-group="${group}"]`).forEach(x => x.classList.remove("selected"));
+    c.classList.add("selected");
+    const input = c.querySelector("input");
+    if (input) input.checked = true;
+    if (group === "installApp") {
+      setupData.install_as_app = c.dataset.value === "yes";
+      const appBlock = $("appDirBlock");
+      if (appBlock) appBlock.style.display = setupData.install_as_app ? "" : "none";
+    }
+  });
+});
+
+on("setupBack", () => {
+  if (setupStep > 0) showSetupStep(setupStep - 1);
+});
+on("setupNext", () => {
+  syncSetupFromUI();
+  if (setupStep < SETUP_TITLES.length - 1) {
+    showSetupStep(setupStep + 1);
+    return;
+  }
+  // Finish
+  const a = api();
+  if (!a) return;
+  $("setupNext").disabled = true;
+  a.complete_setup(setupData);
+});
+on("btnPickAppDir", () => {
+  const a = api(); if (!a || !a.pick_folder) return;
+  Promise.resolve(a.pick_folder("Folder instalacji launchera")).then(p => {
+    if (p) {
+      setupData.app_install_dir = p;
+      if ($("setupAppDir")) $("setupAppDir").value = p;
+    }
+  });
+});
+on("btnPickGameHome", () => {
+  const a = api(); if (!a || !a.pick_folder) return;
+  Promise.resolve(a.pick_folder("Folder instalacji gry")).then(p => {
+    if (p) {
+      setupData.game_home = p;
+      if ($("setupGameHome")) $("setupGameHome").value = p;
+    }
+  });
+});
 
 </script>
 </body>
