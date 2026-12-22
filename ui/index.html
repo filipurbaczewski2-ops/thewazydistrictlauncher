@@ -142,7 +142,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .tab.active{background:linear-gradient(180deg,var(--violet),#3a1880);color:#fff;box-shadow:0 4px 16px rgba(91,40,196,.4)}
 
 /* main content */
-.content{display:grid;grid-template-columns:1.1fr minmax(340px,.9fr);gap:28px;min-height:0}
+.content{overflow:hidden;display:grid;grid-template-columns:1.1fr minmax(340px,.9fr);gap:28px;min-height:0}
 .hero{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-width:0}
 .logo-wrap{position:relative;width:min(100%,380px);perspective:900px}
 .glow{position:absolute;inset:6% 4%;background:radial-gradient(closest-side,rgba(255,111,174,.5),rgba(91,40,196,.25) 55%,transparent);animation:breathe 5s ease-in-out infinite}
@@ -151,7 +151,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .logo{display:block;width:100%;animation:float 6s ease-in-out infinite;filter:drop-shadow(0 22px 26px rgba(0,0,0,.45))}
 @keyframes float{50%{transform:translateY(-12px)}}
 
-.panel{align-self:stretch;display:flex;flex-direction:column;overflow:hidden;background:linear-gradient(160deg,var(--panel),rgba(20,11,48,.9));border:1px solid rgba(255,255,255,.13);border-radius:22px;padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09);min-height:0;overflow:auto}
+.panel{align-self:stretch;display:flex;flex-direction:column;overflow:hidden;background:linear-gradient(160deg,var(--panel),rgba(20,11,48,.9));border:1px solid rgba(255,255,255,.13);border-radius:22px;padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09);min-height:0}
 /* panel-section transitions defined above */
 .account{display:flex;align-items:center;gap:12px}
 .avatar{width:48px;height:48px;flex:none;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:20px;background:linear-gradient(145deg,var(--violet),#33157a);color:#fff;transition:background .5s,transform .5s var(--ease);overflow:hidden}
@@ -199,18 +199,6 @@ button:disabled{cursor:default;opacity:.55}
 .skin-box{width:120px;height:160px;border-radius:16px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);display:grid;place-items:center;overflow:hidden;flex:none}
 .skin-box img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
 .skin-info{flex:1;display:flex;flex-direction:column;gap:10px}
-/* play-tab character */
-.play-skin{display:flex;justify-content:center;margin:4px 0 2px;min-height:130px}
-.play-skin-fig{width:90px;height:130px;position:relative;transform-origin:50% 100%;
-  animation:idleBob 2.4s ease-in-out infinite}
-.play-skin-fig img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;
-  filter:drop-shadow(0 12px 18px rgba(0,0,0,.45));}
-.play-skin-fig .ph{display:grid;place-items:center;width:100%;height:100%;font-size:36px;opacity:.35}
-@keyframes idleBob{
-  0%,100%{transform:translateY(0) rotate(-1.5deg)}
-  50%{transform:translateY(-6px) rotate(1.5deg)}
-}
-@media (prefers-reduced-motion:reduce){.play-skin-fig{animation:none}}
 .hint{font-size:12px;color:var(--dim);line-height:1.5}
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font-size:12px;color:var(--dim)}
@@ -326,12 +314,6 @@ body.paused *{animation-play-state:paused!important}
           <div class="avatar" id="avatar">?</div>
           <div class="who"><small id="hello">Konto Microsoft</small><b id="name">Nie zalogowano</b></div>
           <button class="ghost" id="account" disabled>Zaloguj</button>
-        </div>
-        <div class="play-skin" id="playSkin">
-          <div class="play-skin-fig">
-            <img id="playSkinImg" alt="" style="display:none">
-            <div class="ph" id="playSkinPh">?</div>
-          </div>
         </div>
         <hr>
         <div class="row"><span>Pamięć RAM dla gry</span><b id="ramText">6 GB</b></div>
@@ -736,43 +718,69 @@ function render() {
 
   if (signed) {
     if ($("skinHint")) $("skinHint").textContent = "Oficjalna skórka z konta Microsoft. Zmień ją na minecraft.net lub w launcherze oficjalnym.";
-    const id = (state.uuid || state.account || "").replace(/-/g, "");
-    const bodyUrls = [
+    // Prefer real UUID so APIs do not fall back to Steve for a generic name
+    const id = (state.uuid || "").replace(/-/g, "");
+    const name = state.account || "";
+    const bodyUrls = id ? [
       "https://mc-heads.net/body/" + encodeURIComponent(id) + "/150",
       "https://crafthead.net/body/" + encodeURIComponent(id),
-      "https://minotar.net/armor/body/" + encodeURIComponent(state.account) + "/150.png",
       "https://crafatar.com/renders/body/" + encodeURIComponent(id) + "?overlay&scale=6"
-    ];
-    const headUrls = [
+    ] : (name ? [
+      "https://mc-heads.net/body/" + encodeURIComponent(name) + "/150",
+      "https://minotar.net/armor/body/" + encodeURIComponent(name) + "/150.png"
+    ] : []);
+    const headUrls = id ? [
       "https://mc-heads.net/avatar/" + encodeURIComponent(id) + "/48",
       "https://crafthead.net/avatar/" + encodeURIComponent(id) + "/48",
-      "https://minotar.net/helm/" + encodeURIComponent(state.account) + "/48.png",
       "https://crafatar.com/avatars/" + encodeURIComponent(id) + "?overlay&size=48"
-    ];
-    const loadFallback = (img, urls, i) => {
+    ] : (name ? [
+      "https://mc-heads.net/avatar/" + encodeURIComponent(name) + "/48",
+      "https://minotar.net/helm/" + encodeURIComponent(name) + "/48.png"
+    ] : []);
+    const loadFallback = (img, urls, i, onFail) => {
       if (!img || i >= urls.length) {
-        if (img) img.style.display = "none";
+        if (img) { img.removeAttribute("src"); img.style.display = "none"; }
+        if (onFail) onFail();
         return;
       }
-      img.onerror = () => loadFallback(img, urls, i + 1);
+      img.onerror = () => loadFallback(img, urls, i + 1, onFail);
       img.onload = () => { img.style.display = "block"; };
       img.src = urls[i];
     };
-    if ($("skinImg")) {
+    if ($("skinImg") && bodyUrls.length) {
       $("skinImg").style.display = "block";
-      loadFallback($("skinImg"), bodyUrls, 0);
+      loadFallback($("skinImg"), bodyUrls, 0, () => {
+        if ($("skinImg")) $("skinImg").style.display = "none";
+        if ($("skinPlaceholder")) {
+          $("skinPlaceholder").style.display = "block";
+          $("skinPlaceholder").textContent = (name || "?")[0].toUpperCase();
+        }
+      });
+      if ($("skinPlaceholder")) $("skinPlaceholder").style.display = "none";
     }
-    if ($("skinPlaceholder")) $("skinPlaceholder").style.display = "none";
-    if ($("playSkinImg")) {
-      $("playSkinImg").style.display = "block";
-      loadFallback($("playSkinImg"), bodyUrls, 0);
+    // Avatar next to nickname: only for online accounts, never leave a default Steve face
+    const letter = (name || "?")[0].toUpperCase();
+    $("avatar").textContent = letter;
+    if (headUrls.length) {
+      const head = document.createElement("img");
+      head.alt = "";
+      head.style.display = "none";
+      const tryHead = (i) => {
+        if (i >= headUrls.length) {
+          try { head.remove(); } catch (_) {}
+          $("avatar").textContent = letter;
+          return;
+        }
+        head.onerror = () => tryHead(i + 1);
+        head.onload = () => {
+          head.style.display = "block";
+          $("avatar").textContent = "";
+          if (!head.parentNode) $("avatar").appendChild(head);
+        };
+        head.src = headUrls[i];
+      };
+      tryHead(0);
     }
-    if ($("playSkinPh")) $("playSkinPh").style.display = "none";
-    const head = document.createElement("img");
-    head.alt = "";
-    loadFallback(head, headUrls, 0);
-    $("avatar").textContent = "";
-    $("avatar").appendChild(head);
   } else {
     if ($("skinHint")) $("skinHint").textContent = offline
       ? "Tryb offline aktywny. Nazwa gracza jest używana tylko lokalnie. Serwery online-mode odrzucą tę sesję."
@@ -782,11 +790,11 @@ function render() {
       $("skinPlaceholder").style.display = "block";
       $("skinPlaceholder").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
     }
-    if ($("playSkinImg")) { $("playSkinImg").removeAttribute("src"); $("playSkinImg").style.display = "none"; }
-    if ($("playSkinPh")) {
-      $("playSkinPh").style.display = "grid";
-      $("playSkinPh").textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
-    }
+    // Offline / logged out: letter only — never fetch a skin (APIs return Steve for unknown names)
+    const av = $("avatar");
+    const img = av && av.querySelector("img");
+    if (img) img.remove();
+    if (av) av.textContent = (state.account || state.offline_name || "?")[0].toUpperCase();
   }
 }
 
