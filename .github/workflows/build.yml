@@ -2,24 +2,94 @@ name: Build Launcher.exe
 on:
   workflow_dispatch:
   push:
-    paths: ["**.py", "ui/**", "assets/**", "launcher_config.json", "requirements.txt", ".github/workflows/build.yml"]
+    paths:
+      - "**.py"
+      - "ui/**"
+      - "assets/**"
+      - "launcher_config.json"
+      - "requirements.txt"
+      - ".github/workflows/build.yml"
 
+# Required so the job can create/update the launcher-latest release
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt pyinstaller
-      - run: python -m unittest discover -s tests
-      - run: python build.py
-      - uses: actions/upload-artifact@v4
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller
+
+      - name: Tests
+        run: python -m unittest discover -s tests
+
+      - name: Build exe
+        run: python build.py
+
+      - name: Build launcher-manifest.json + TWD.exe copy
+        shell: python
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          import hashlib, json, os, pathlib, re, shutil
+          dist = pathlib.Path("dist")
+          exe = dist / "Launcher.exe"
+          if not exe.is_file():
+              raise SystemExit("dist/Launcher.exe missing")
+          # Also publish as TWD.exe (name used on older modpack releases)
+          shutil.copy2(exe, dist / "TWD.exe")
+          data = exe.read_bytes()
+          sha = hashlib.sha256(data).hexdigest()
+          text = pathlib.Path("core/common.py").read_text(encoding="utf-8")
+          m = re.search(r'LAUNCHER_VERSION\s*=\s*"([^"]+)"', text)
+          version = m.group(1) if m else "0.0.0"
+          repo = os.environ.get("GITHUB_REPOSITORY", "filipurbaczewski2-ops/thewazydistrictlauncher")
+          manifest = {
+              "version": version,
+              "url": f"https://github.com/{repo}/releases/download/launcher-latest/Launcher.exe",
+              "sha256": sha,
+          }
+          (dist / "launcher-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          print("version=", version, "sha256=", sha)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
           name: Launcher
-          path: dist/Launcher.exe
+          path: |
+            dist/Launcher.exe
+            dist/TWD.exe
+            dist/launcher-manifest.json
           if-no-files-found: error
+
+      # Delete previous launcher-latest release+tag if present, then create a fresh one.
+      - name: Publish launcher-latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG=launcher-latest
+          # Remove old release (ignore errors if it does not exist yet)
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          # Create new release with both exe names + manifest
+          VER=$(python -c "import re; print(re.search(r'LAUNCHER_VERSION\s*=\s*\"([^\"]+)\"', open('core/common.py',encoding='utf-8').read()).group(1))")
+          gh release create "$TAG" \
+            --title "Launcher $VER" \
+            --notes "Automatic build of the launcher from GitHub Actions.
+
+          Used by the launcher for self-updates.
+          Modpack releases stay on separate tags (e.g. \`v0.8\`)." \
+            --latest=false \
+            dist/Launcher.exe \
+            dist/TWD.exe \
+            dist/launcher-manifest.json
+          echo "Published release $TAG"
+          gh release view "$TAG"
