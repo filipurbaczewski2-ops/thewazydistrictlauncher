@@ -5,6 +5,6 @@
   "redirect_port": 53682,
   "manifest_url": "https://github.com/filipurbaczewski2-ops/thewazydistrictlauncher/releases/latest/download/manifest.json",
   "discord_client_id": "1583228862450372650",
-  "IP": "127.0.0.1",
-  "PORT": 25565
+  "IP": "twd.ilwh.pl",
+  "PORT": 25590
 }
