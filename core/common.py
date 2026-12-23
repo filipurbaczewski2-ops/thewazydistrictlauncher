@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-LAUNCHER_VERSION = "0.9-e523814ab"
+LAUNCHER_VERSION = "1.0-841273fcb"
 
 # This launcher installs exactly this: Minecraft 26.3 with NeoForge. Nothing online can change that.
 MINECRAFT_VERSION = "26.3"

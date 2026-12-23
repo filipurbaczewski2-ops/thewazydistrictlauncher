@@ -347,12 +347,16 @@ class Api:
             user32 = ctypes.windll.user32
             hwnd = self._hwnd()
             if not hwnd:
+                logging.warning("start_resize: no hwnd")
                 return
+            # Bring window to foreground so sizing works
+            user32.SetForegroundWindow(wintypes.HWND(hwnd))
             user32.ReleaseCapture()
-            # WM_NCLBUTTONDOWN = 0x00A1, HTBOTTOMRIGHT = 17
-            user32.SendMessageW(wintypes.HWND(hwnd), 0x00A1, 17, 0)
+            # WM_SYSCOMMAND + SC_SIZE + WMSZ_BOTTOMRIGHT (more reliable than HT* with edgechromium)
+            # SC_SIZE = 0xF000, WMSZ_BOTTOMRIGHT = 8 → 0xF008
+            user32.SendMessageW(wintypes.HWND(hwnd), 0x0112, 0xF008, 0)
         except Exception:
-            logging.debug("start_resize failed", exc_info=True)
+            logging.exception("start_resize failed")
 
     def start_drag(self):
         """Begin a native window drag (Windows). Called from the titlebar."""
@@ -381,13 +385,37 @@ class Api:
         return windows_setup.pick_folder(title) or ""
 
     def get_setup_defaults(self):
+        installed = bool(self._settings.get("install_as_app"))
+        # Also treat Start Menu shortcut / known install dir as "already an app"
+        if not installed:
+            try:
+                app_dir = (self._settings.get("app_install_dir") or "").strip()
+                if app_dir and (Path(app_dir) / "Launcher.exe").is_file():
+                    installed = True
+            except Exception:
+                pass
         return {
-            "app_install_dir": str(windows_setup.default_program_files()),
-            "game_home": str(windows_setup.default_game_dir(self._config["folder_name"])),
+            "app_install_dir": (self._settings.get("app_install_dir")
+                                or str(windows_setup.default_program_files())),
+            "game_home": (self._settings.get("game_home")
+                          or str(self._home)
+                          or str(windows_setup.default_game_dir(self._config["folder_name"]))),
             "neoforge_recommended": NEOFORGE_VERSION,
             "autostart": bool(self._settings.get("autostart")),
             "setup_done": bool(self._settings.get("setup_done")),
+            "install_as_app": installed,
+            "skip_app_step": installed,
+            "neoforge_preference": self._settings.get("neoforge_preference") or "recommended",
+            "use_recommended_options": bool(self._settings.get("use_recommended_options", True)),
+            "render_api": self._settings.get("render_api") or "vulkan",
+            "graphics_preset": self._settings.get("graphics_preset") or "high",
         }
+
+    def open_setup(self):
+        """Open the setup wizard from Ustawienia (or first run)."""
+        defaults = self.get_setup_defaults()
+        self._update(setup_needed=True, defaults=defaults)
+        return defaults
 
     def complete_setup(self, data: dict):
         """Apply first-run choices and mark setup as done."""
@@ -410,18 +438,24 @@ class Api:
         self._status("Zapisywanie konfiguracji...")
         s = self._settings
 
-        # 1. Install as Windows app
-        install_as_app = bool(data.get("install_as_app"))
-        app_dir = (data.get("app_install_dir") or "").strip()
-        s["install_as_app"] = install_as_app
-        s["app_install_dir"] = app_dir
-        if install_as_app and app_dir and getattr(sys, "frozen", False):
-            try:
-                self._status("Instalowanie launchera jako aplikacji...")
-                windows_setup.install_as_app(Path(app_dir))
-            except Exception as exc:
-                logging.exception("install_as_app")
-                self._status(f"Instalacja aplikacji nie powiodła się: {exc}")
+        # 1. Install as Windows app (skipped when already installed and wizard hid step 0)
+        skip_app = bool(data.get("skip_app_step"))
+        if skip_app:
+            # Keep previous install flags; do not re-copy the exe
+            install_as_app = bool(s.get("install_as_app"))
+            app_dir = (s.get("app_install_dir") or data.get("app_install_dir") or "").strip()
+        else:
+            install_as_app = bool(data.get("install_as_app"))
+            app_dir = (data.get("app_install_dir") or "").strip()
+            s["install_as_app"] = install_as_app
+            s["app_install_dir"] = app_dir
+            if install_as_app and app_dir and getattr(sys, "frozen", False):
+                try:
+                    self._status("Instalowanie launchera jako aplikacji...")
+                    windows_setup.install_as_app(Path(app_dir))
+                except Exception as exc:
+                    logging.exception("install_as_app")
+                    self._status(f"Instalacja aplikacji nie powiodła się: {exc}")
 
         # 2. Game home directory
         game_home = (data.get("game_home") or "").strip()
